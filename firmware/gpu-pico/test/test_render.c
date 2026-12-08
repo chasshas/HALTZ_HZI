@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "gpu_3d.h"
 #include "gpu_render.h"
 #include "gpu_scenes.h"
 #include "gpu_state.h"
@@ -502,30 +503,247 @@ static void random_picture(void) {
     g_s.cursor_style = (uint8_t)((rnd() % 3) | (rnd() % 2 ? HALTZ_GPU_CURSOR_BLINK : 0));
 }
 
+#define PAD_BYTE 0xA5u /* fills output buffers, to see what a render left untouched */
+#define MAX_PAD  9
+
+/* Rows y0 .. y0+h-1, columns x0 .. x0+w-1 of a full-screen index picture. */
+static bool same_idx(const uint8_t *got, int stride, const uint8_t (*want)[W], int x0, int y0,
+                     int w, int h) {
+    for (int r = 0; r < h; r++) {
+        if (memcmp(&got[r * stride], &want[y0 + r][x0], (size_t)w) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* The elements of buf (n in all) a w x h render with this stride must not touch. */
+static bool pad_untouched(const uint8_t *buf, int n, int w, int h, int stride) {
+    for (int i = 0; i < n; i++) {
+        bool inside = i < (h - 1) * stride + w && i % stride < w;
+        if (!inside && buf[i] != PAD_BYTE) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* RGB565 picture (w x h) = palette lookup of rows y0.. / columns x0.. of an index picture. */
+static bool same_rgb(const uint16_t *got, const uint8_t (*want)[W], int x0, int y0, int w,
+                     int h) {
+    for (int r = 0; r < h; r++) {
+        for (int i = 0; i < w; i++) {
+            if (got[r * w + i] != g_s.palette[want[y0 + r][x0 + i]]) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static void random_rect(int *x, int *y, int *w, int *h) {
+    *x = (int)(rnd() % W);
+    *y = (int)(rnd() % H);
+    *w = 1 + (int)(rnd() % (unsigned)(W - *x));
+    *h = 1 + (int)(rnd() % (unsigned)(H - *y));
+}
+
 static void test_fast_equals_reference(void) {
-    static uint16_t ref[H][W];
-    static uint16_t fast[W * H];
+    static uint8_t ref[H][W];
+    static uint16_t ref_rgb[W * H];
+    static uint8_t fast[(W + MAX_PAD) * H];
+    static uint16_t fast_rgb[W * H];
     int bad_pictures = 0;
     for (int pic = 0; pic < 300; pic++) {
         random_picture();
         bool blink_on = rnd() % 2;
-        ref_render_rect(&g_s, 0, 0, W, H, blink_on, &ref[0][0]);
+        ref_render_rect_idx(&g_s, 0, 0, W, H, blink_on, &ref[0][0], W);
+        gpu_render_rect_idx(&g_s, 0, 0, W, H, blink_on, fast, W);
+        bool bad = !same_idx(fast, W, ref, 0, 0, W, H);
         gpu_render_rect(&g_s, 0, 0, W, H, blink_on, &g_fb[0][0]);
-        int bad = memcmp(ref, g_fb, sizeof(ref)) != 0;
-        /* and a few odd-sized pieces, as the strip renderer asks for */
+        bad |= !same_rgb(&g_fb[0][0], ref, 0, 0, W, H);
+        if (pic % 30 == 0) { /* the reference's own RGB565 version */
+            ref_render_rect(&g_s, 0, 0, W, H, blink_on, ref_rgb);
+            bad |= !same_rgb(ref_rgb, ref, 0, 0, W, H);
+        }
+        /* and odd-sized pieces, as the strip renderer asks for, with spare room per row */
         for (int k = 0; k < 8 && !bad; k++) {
-            int x = (int)(rnd() % W), y = (int)(rnd() % H);
-            int w = 1 + (int)(rnd() % (unsigned)(W - x)), h = 1 + (int)(rnd() % (unsigned)(H - y));
-            gpu_render_rect(&g_s, x, y, w, h, blink_on, fast);
-            for (int r = 0; r < h && !bad; r++) {
-                bad = memcmp(&fast[r * w], &ref[y + r][x], (size_t)w * 2) != 0;
-            }
+            int x, y, w, h;
+            random_rect(&x, &y, &w, &h);
+            int stride = w + (int)(rnd() % MAX_PAD);
+            int n = (h - 1) * stride + w + MAX_PAD; /* and some bytes after the last row */
+            memset(fast, PAD_BYTE, (size_t)n);
+            gpu_render_rect_idx(&g_s, x, y, w, h, blink_on, fast, stride);
+            bad = !same_idx(fast, stride, ref, x, y, w, h) || !pad_untouched(fast, n, w, h, stride);
+            gpu_render_rect(&g_s, x, y, w, h, blink_on, fast_rgb);
+            bad |= !same_rgb(fast_rgb, ref, x, y, w, h);
         }
         if (bad && bad_pictures++ == 0) {
             printf("  first difference in random picture %d (layers 0x%X)\n", pic, g_s.layers);
         }
     }
     CHECK(bad_pictures == 0);
+}
+
+/* ---- the 3D slot ------------------------------------------------------------------------- */
+
+/*
+ * With the 3D layer on but no 3D scene (no visible object), the picture is the one without
+ * the 3D layer. Holds for the placeholder gpu_3d.c and for the real rasteriser.
+ */
+static void test_3d_empty_scene(void) {
+    static uint8_t with[H][W], without[H][W];
+    int bad = 0;
+    for (int pic = 0; pic < 20; pic++) {
+        random_picture();
+        bool blink_on = rnd() % 2;
+        g_s.layers |= HALTZ_GPU_LAYER_3D;
+        gpu_render_rect_idx(&g_s, 0, 0, W, H, blink_on, &with[0][0], W);
+        g_s.layers &= (uint8_t)~HALTZ_GPU_LAYER_3D;
+        gpu_render_rect_idx(&g_s, 0, 0, W, H, blink_on, &without[0][0], W);
+        bad += memcmp(with, without, sizeof(with)) != 0;
+    }
+    CHECK(bad == 0);
+}
+
+/*
+ * The calls to gpu_3d_draw and where its pixels end up. gpu_3d.c is linked into this test,
+ * so gpu_3d_draw can't be replaced by a probe at link time. Instead gpu_render.c is
+ * compiled a second time below, with its gpu_3d_draw calls going to probe_3d_draw and its
+ * own functions renamed probe_render_rect_idx / probe_render_rect. The probe checks every
+ * call against the contract in gpu_render.h and gpu_3d.h, and draws a fixed test pattern.
+ * What the real rasteriser draws inside a call (depth, clipping to the rectangle and the
+ * viewport, transparent texels, results independent of how a rectangle is cut) is
+ * covered by its own tests (test_3d*.c).
+ */
+static struct {
+    const gpu_state_t *s;
+    int x, y, w, h;     /* rectangle being rendered */
+    const uint8_t *out; /* its element (x, y) */
+    int stride;
+    const uint8_t (*below)[W]; /* what must be under the 3D layer: backdrop and bitmap */
+    int calls;
+    int next_y; /* pieces come top to bottom, without gaps or overlaps */
+    bool bad;
+} g_probe;
+
+/* The probe's 3D picture: a sparse pattern of nonzero indices, 0 = nothing drawn. */
+static uint8_t probe_pixel(int x, int y) {
+    return (x * 7 + y * 13) % 5 == 0 ? (uint8_t)(1 + (x * 3 + y) % 255) : 0;
+}
+
+static void probe_3d_draw(const gpu_state_t *s, int x, int y, int w, int h, uint8_t *out,
+                          int stride) {
+    g_probe.calls++;
+    if (s != g_probe.s || x != g_probe.x || w != g_probe.w || stride != g_probe.stride ||
+        h < 1 || h > GPU_3D_STRIP_H || y != g_probe.next_y || y + h > g_probe.y + g_probe.h ||
+        out != g_probe.out + (y - g_probe.y) * stride) {
+        g_probe.bad = true;
+        return;
+    }
+    g_probe.next_y = y + h;
+    for (int r = 0; r < h; r++) {
+        for (int i = 0; i < w; i++) {
+            uint8_t *o = &out[r * stride + i];
+            if (*o != g_probe.below[y + r][x + i]) { /* drawn after backdrop and bitmap only */
+                g_probe.bad = true;
+            }
+            uint8_t p = probe_pixel(x + i, y + r);
+            if (p != 0) {
+                *o = p;
+            }
+        }
+    }
+}
+
+#define gpu_3d_draw         probe_3d_draw
+#define gpu_render_rect_idx probe_render_rect_idx
+#define gpu_render_rect     probe_render_rect
+#include "gpu_render.c"
+#undef gpu_3d_draw
+#undef gpu_render_rect_idx
+#undef gpu_render_rect
+
+static void probe_start(int x, int y, int w, int h, const uint8_t *out, int stride,
+                        const uint8_t (*below)[W]) {
+    g_probe.s = &g_s;
+    g_probe.x = x;
+    g_probe.y = y;
+    g_probe.w = w;
+    g_probe.h = h;
+    g_probe.out = out;
+    g_probe.stride = stride;
+    g_probe.below = below;
+    g_probe.calls = 0;
+    g_probe.next_y = y;
+    g_probe.bad = false;
+}
+
+/* Every row once, in pieces of at most GPU_3D_STRIP_H rows; as few pieces as that allows. */
+static bool probe_done(int h) {
+    return !g_probe.bad && g_probe.next_y == g_probe.y + h &&
+           g_probe.calls == (h + GPU_3D_STRIP_H - 1) / GPU_3D_STRIP_H;
+}
+
+static void test_3d_slot(void) {
+    static gpu_state_t flat;        /* the same picture with the 3D pixels put in the bitmap */
+    static uint8_t below[H][W];     /* backdrop and bitmap */
+    static uint8_t want[H][W];      /* the whole picture, from the real renderer */
+    static uint8_t got[(W + MAX_PAD) * H];
+    static uint16_t got_rgb[W * H];
+    static const int heights[] = {1, 15, 16, 17, 32, 33, H};
+    int bad = 0, unexpected_calls = 0;
+    for (int pic = 0; pic < 40; pic++) {
+        random_picture();
+        bool blink_on = rnd() % 2;
+        uint8_t layers = g_s.layers;
+        flat = g_s;
+        flat.layers = (uint8_t)((layers & ~HALTZ_GPU_LAYER_3D) | HALTZ_GPU_LAYER_BITMAP);
+        for (int y = 0; y < H; y++) {
+            for (int x = 0; x < W; x++) {
+                below[y][x] = (layers & HALTZ_GPU_LAYER_BITMAP) ? g_s.bitmap[y][x] : 0;
+                uint8_t p = probe_pixel(x, y);
+                flat.bitmap[y][x] = p != 0 ? p : below[y][x];
+            }
+        }
+        gpu_render_rect_idx(&flat, 0, 0, W, H, blink_on, &want[0][0], W);
+
+        /* 3D off: no call, same picture as the real renderer */
+        g_s.layers = (uint8_t)(layers & ~HALTZ_GPU_LAYER_3D);
+        static uint8_t plain[H][W];
+        gpu_render_rect_idx(&g_s, 0, 0, W, H, blink_on, &plain[0][0], W);
+        probe_start(0, 0, W, H, got, W, below);
+        probe_render_rect_idx(&g_s, 0, 0, W, H, blink_on, got, W);
+        unexpected_calls += g_probe.calls;
+        bad += !same_idx(got, W, plain, 0, 0, W, H);
+
+        /* 3D on: full screen, then rectangles of awkward heights with spare room per row */
+        g_s.layers = (uint8_t)(layers | HALTZ_GPU_LAYER_3D);
+        probe_start(0, 0, W, H, got, W, below);
+        probe_render_rect_idx(&g_s, 0, 0, W, H, blink_on, got, W);
+        bad += !probe_done(H) || !same_idx(got, W, want, 0, 0, W, H);
+        for (int k = 0; k < 4; k++) {
+            int x, y, w, h;
+            random_rect(&x, &y, &w, &h);
+            int hh = heights[rnd() % (sizeof(heights) / sizeof(heights[0]))];
+            if (hh <= H - y) {
+                h = hh;
+            }
+            int stride = w + (int)(rnd() % MAX_PAD);
+            int n = (h - 1) * stride + w + MAX_PAD;
+            memset(got, PAD_BYTE, (size_t)n);
+            probe_start(x, y, w, h, got, stride, below);
+            probe_render_rect_idx(&g_s, x, y, w, h, blink_on, got, stride);
+            bad += !probe_done(h) || !same_idx(got, stride, want, x, y, w, h) ||
+                   !pad_untouched(got, n, w, h, stride);
+            /* RGB565: the indices are composed in place, in the upper half of each row */
+            probe_start(x, y, w, h, (const uint8_t *)got_rgb + w, 2 * w, below);
+            probe_render_rect(&g_s, x, y, w, h, blink_on, got_rgb);
+            bad += !probe_done(h) || !same_rgb(got_rgb, want, x, y, w, h);
+        }
+    }
+    CHECK(unexpected_calls == 0);
+    CHECK(bad == 0);
 }
 
 int main(int argc, char **argv) {
@@ -542,6 +760,8 @@ int main(int argc, char **argv) {
         {"bitmap: line, pixels, copy, fill", test_bitmap_ops},
         {"sub-rectangle render = full render", test_render_rect_matches_full},
         {"fast renderer = reference renderer (300 random pictures)", test_fast_equals_reference},
+        {"3D layer on, empty 3D scene: same picture", test_3d_empty_scene},
+        {"3D slot: gpu_3d_draw calls and their place in the layers", test_3d_slot},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         int before = g_fails;

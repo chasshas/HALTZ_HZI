@@ -1,11 +1,15 @@
 /*
  * Reference renderer for the PC tests: the first, simple per-pixel version of gpu_render.c.
- * The real renderer is optimised; test_render.c checks that both give the same pixels.
+ * The real renderer is optimised; test_render.c checks that both give the same palette
+ * indices (and the same RGB565 colours). The 3D layer is the real gpu_3d_draw, called here
+ * for one row at a time.
  * Keep this one simple and obviously right; don't optimise it.
  */
 #include "render_reference.h"
 
 #include <string.h>
+
+#include "gpu_3d.h"
 
 #define W        HALTZ_GPU_SCREEN_W
 #define TILE     HALTZ_GPU_PATTERN_SIZE
@@ -98,15 +102,20 @@ static void draw_text(const gpu_state_t *s, int x0, int n, int y, bool blink_on,
     }
 }
 
-void ref_render_rect(const gpu_state_t *s, int x, int y, int w, int h, bool blink_on,
-                     uint16_t *out) {
-    uint8_t idx[W];
+void ref_render_rect_idx(const gpu_state_t *s, int x, int y, int w, int h, bool blink_on,
+                         uint8_t *out, int stride) {
     for (int r = 0; r < h; r++) {
         int sy = y + r;
+        uint8_t *idx = &out[r * stride];
         if (s->layers & HALTZ_GPU_LAYER_BITMAP) {
             memcpy(idx, &s->bitmap[sy][x], (size_t)w);
         } else {
-            memset(idx, HALTZ_GPU_TRANSPARENT, (size_t)w);
+            memset(idx, HALTZ_GPU_TRANSPARENT, (size_t)w); /* index 0 = backdrop */
+        }
+        if (s->layers & HALTZ_GPU_LAYER_3D) {
+            /* One row at a time: the 3D picture must not depend on how a rectangle is cut
+             * into pieces (the fast renderer uses pieces of up to GPU_3D_STRIP_H rows). */
+            gpu_3d_draw(s, x, sy, w, 1, idx, stride);
         }
         if (s->layers & HALTZ_GPU_LAYER_TILES) {
             draw_tiles(s, x, w, sy, idx);
@@ -120,9 +129,16 @@ void ref_render_rect(const gpu_state_t *s, int x, int y, int w, int h, bool blin
         if (s->layers & HALTZ_GPU_LAYER_SPRITES) {
             draw_sprites(s, x, w, sy, true, idx);
         }
-        uint16_t *o = &out[r * w];
+    }
+}
+
+void ref_render_rect(const gpu_state_t *s, int x, int y, int w, int h, bool blink_on,
+                     uint16_t *out) {
+    uint8_t idx[W];
+    for (int r = 0; r < h; r++) {
+        ref_render_rect_idx(s, x, y + r, w, 1, blink_on, idx, w);
         for (int i = 0; i < w; i++) {
-            o[i] = s->palette[idx[i]]; /* index 0 = palette[0] = backdrop */
+            out[r * w + i] = s->palette[idx[i]]; /* index 0 = palette[0] = backdrop */
         }
     }
 }

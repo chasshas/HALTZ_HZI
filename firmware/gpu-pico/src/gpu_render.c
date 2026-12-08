@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "gpu_3d.h"
+
 /*
  * Speed notes (the Pico draws every changed pixel of every frame):
  *   - On the Pico this code runs from RAM (CMake defines GPU_RENDER_IN_RAM=1): the 16 KB
@@ -9,6 +11,8 @@
  *   - Work is done per run, not per pixel: one tile map entry per run of up to 16 pixels,
  *     one glyph row per 8-pixel text cell, sprites filtered once per strip.
  *   - Rows of a pattern that hold no visible pixel are skipped (s->pattern_rows).
+ *   - The layers compose palette indices straight into the caller's buffer; RGB565 output
+ *     (gpu_render_rect) only adds the palette lookup, done in place.
  * test/test_render.c compares every result with the simple reference renderer in
  * test/render_reference.c, so keep both giving the same pixels.
  */
@@ -181,38 +185,75 @@ static void HOT draw_text(const gpu_state_t *s, int x0, int n, int y, bool blink
 
 /* ---- compose ----------------------------------------------------------------------------- */
 
-void HOT gpu_render_rect(const gpu_state_t *s, int x, int y, int w, int h, bool blink_on,
-                         uint16_t *out) {
-    uint8_t idx[W];
+void HOT gpu_render_rect_idx(const gpu_state_t *s, int x, int y, int w, int h, bool blink_on,
+                             uint8_t *out, int stride) {
     sprite_list_t below, above;
     bool sprites = (s->layers & HALTZ_GPU_LAYER_SPRITES) != 0;
     if (sprites) {
         find_sprites(s, x, y, w, h, false, &below);
         find_sprites(s, x, y, w, h, true, &above);
     }
+    /* Pieces of up to GPU_3D_STRIP_H rows: backdrop and bitmap for the whole piece, then the
+     * 3D layer over it in one call, then the layers above row by row. */
+    for (int r0 = 0; r0 < h; r0 += GPU_3D_STRIP_H) {
+        int ph = (h - r0 < GPU_3D_STRIP_H) ? h - r0 : GPU_3D_STRIP_H;
+        uint8_t *piece = &out[r0 * stride];
+        for (int r = 0; r < ph; r++) {
+            uint8_t *o = &piece[r * stride];
+            if (s->layers & HALTZ_GPU_LAYER_BITMAP) {
+                memcpy(o, &s->bitmap[y + r0 + r][x], (size_t)w);
+            } else {
+                memset(o, HALTZ_GPU_TRANSPARENT, (size_t)w); /* index 0 = backdrop */
+            }
+        }
+        if (s->layers & HALTZ_GPU_LAYER_3D) {
+            gpu_3d_draw(s, x, y + r0, w, ph, piece, stride);
+        }
+        for (int r = 0; r < ph; r++) {
+            int sy = y + r0 + r;
+            uint8_t *o = &piece[r * stride];
+            if (s->layers & HALTZ_GPU_LAYER_TILES) {
+                draw_tiles(s, x, w, sy, o);
+            }
+            if (sprites && below.n) {
+                draw_sprites(s, &below, x, w, sy, o);
+            }
+            if (s->layers & HALTZ_GPU_LAYER_TEXT) {
+                draw_text(s, x, w, sy, blink_on, o);
+            }
+            if (sprites && above.n) {
+                draw_sprites(s, &above, x, w, sy, o);
+            }
+        }
+    }
+}
+
+/*
+ * RGB565 output without a second buffer: the indices of row r are composed into the upper
+ * half of that row's own output (bytes w .. 2w-1 of the row), then turned into colours
+ * from left to right. Colour i fills bytes 2i and 2i+1, which are below every index still
+ * to be read (byte w + j, j > i), so nothing is overwritten before it is used. Indices are
+ * read four at a time before their colours are written, which is safe for the same reason
+ * and lets the compiler load them without waiting for each store.
+ */
+void HOT gpu_render_rect(const gpu_state_t *s, int x, int y, int w, int h, bool blink_on,
+                         uint16_t *out) {
+    uint8_t *bytes = (uint8_t *)out;
+    gpu_render_rect_idx(s, x, y, w, h, blink_on, bytes + w, 2 * w);
     const uint16_t *pal = s->palette;
     for (int r = 0; r < h; r++) {
-        int sy = y + r;
-        if (s->layers & HALTZ_GPU_LAYER_BITMAP) {
-            memcpy(idx, &s->bitmap[sy][x], (size_t)w);
-        } else {
-            memset(idx, HALTZ_GPU_TRANSPARENT, (size_t)w);
-        }
-        if (s->layers & HALTZ_GPU_LAYER_TILES) {
-            draw_tiles(s, x, w, sy, idx);
-        }
-        if (sprites && below.n) {
-            draw_sprites(s, &below, x, w, sy, idx);
-        }
-        if (s->layers & HALTZ_GPU_LAYER_TEXT) {
-            draw_text(s, x, w, sy, blink_on, idx);
-        }
-        if (sprites && above.n) {
-            draw_sprites(s, &above, x, w, sy, idx);
-        }
         uint16_t *o = &out[r * w];
-        for (int i = 0; i < w; i++) {
-            o[i] = pal[idx[i]]; /* index 0 = palette[0] = backdrop */
+        const uint8_t *idx = &bytes[r * 2 * w + w];
+        int i = 0;
+        for (; i + 4 <= w; i += 4) {
+            uint8_t a = idx[i], b = idx[i + 1], c = idx[i + 2], d = idx[i + 3];
+            o[i] = pal[a];
+            o[i + 1] = pal[b];
+            o[i + 2] = pal[c];
+            o[i + 3] = pal[d];
+        }
+        for (; i < w; i++) {
+            o[i] = pal[idx[i]];
         }
     }
 }
