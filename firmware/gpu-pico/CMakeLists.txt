@@ -94,3 +94,21 @@ target_include_directories(haltz_gpu_wiring PRIVATE "${CMAKE_CURRENT_BINARY_DIR}
 pico_enable_stdio_uart(haltz_gpu_wiring 1)
 pico_enable_stdio_usb(haltz_gpu_wiring 0)
 pico_add_extra_outputs(haltz_gpu_wiring)
+
+# HDMI test firmware (src/hdmi_test.c, docs/gpu-hdmi-3d-v1.md section 9 step 2): test pictures
+# on the HDMI cable through the real scanout (src/hdmi.c). Flash build/haltz_gpu_hdmi_test.uf2.
+# Needs the HDMI-ready wiring and the 252 MHz clock.
+if(HALTZ_GPU_WIRING EQUAL 2 AND HALTZ_GPU_SYS_MHZ EQUAL 252)
+    add_executable(haltz_gpu_hdmi_test src/hdmi_test.c src/hdmi.c src/clock_setup.c)
+    target_compile_options(haltz_gpu_hdmi_test PRIVATE -Wall -Wextra)
+    target_compile_definitions(haltz_gpu_hdmi_test PRIVATE
+        ${HALTZ_GPU_CLOCK_DEFS}
+        HALTZ_GPU_WIRING=${HALTZ_GPU_WIRING}
+        PICO_STDIO_USB_STDOUT_TIMEOUT_US=2000)
+    target_link_libraries(haltz_gpu_hdmi_test
+        pico_stdlib hardware_dma hardware_irq hardware_sync hardware_vreg
+        haltz_proto)
+    pico_enable_stdio_uart(haltz_gpu_hdmi_test 1)
+    pico_enable_stdio_usb(haltz_gpu_hdmi_test 1)
+    pico_add_extra_outputs(haltz_gpu_hdmi_test)
+endif()
