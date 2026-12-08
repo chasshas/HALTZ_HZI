@@ -89,6 +89,12 @@ esp_err_t gpu_set_spi_hz(uint32_t hz);
 /* Hard-reset the GPU now; the driver redoes the handshake and replays the picture. */
 void gpu_force_reset(void);
 
+/* What the picture is now, from the shadow (whatever the link does): text cells of rows row ..
+ * row + nrows - 1 (40 bytes per row in each array) and the layer mask. For an overlay that
+ * has to put back what it covered. */
+void gpu_read_text(uint8_t row, uint8_t nrows, uint8_t *ch, uint8_t *fg, uint8_t *bg);
+uint8_t gpu_read_layers(void);
+
 /* ---- frames ------------------------------------------------------------------------------ */
 
 /* GPU_PRESENT: show everything drawn so far. Waits while the previous PRESENT is not on the

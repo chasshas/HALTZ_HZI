@@ -137,8 +137,15 @@ cmake --build build-io-test && ./build-io-test/io_fx_tests
 The S3's bring-up screen shows the I/O link on rows 4-5, moves a pointer with the stick and
 types the Bluetooth keyboard into its console window. Its I/O keys (on the S3's USB console):
 `i` statistics, `p` test tune, `b` next sound effect, `l` next LED pattern, `c` stick centre,
-`e` reset the I/O board, `k` link test. PC tests for the S3's portable code (shadow replay,
-console, demo, keyboard decoding):
+`e` reset the I/O board, `k` link test.
+
+VM programs (`docs/vm-v1.md` section 11): keys `1` HELLO, `2` SPIN (prints its speed), `3`
+PLAY (stick, keys, sound, LED). The program gets the screen and the Bluetooth keyboard. The
+BOOT button or Ctrl+Alt+Backspace halts it and shows the monitor; then `c` continue, `n` step,
+`x` end (keyboard or USB console; `h` halts from the USB console too). After changing an
+example in `tools/vm-examples`, run `python3 tools/gen_vm_builtin.py`.
+
+PC tests for the S3's portable code (shadow replay, console, demo, keyboard decoding):
 
 ```bash
 cmake -S firmware/cpu-s3/test -B build-cpu-test && cmake --build build-cpu-test
@@ -267,6 +274,50 @@ Assembler tests (need the `hzrun` built above):
 
 ```bash
 python3 tools/test_hzasm.py
+```
+
+## Simulator (no boards needed)
+
+`hzsim` is the whole computer in a window on the PC: the S3's own VM task, system calls,
+console and keyboard decoding, the GPU's picture state and renderer, and the I/O board's sound
+sequencer and LED patterns. Only the links and the hardware are simulated
+(`tools/hzsim/sim_gpu.c`, `sim_io.c`, and an ESP-IDF / FreeRTOS shim). It needs SDL2
+(`brew install sdl2`; already on HZI).
+
+```bash
+cmake -S tools/hzsim -B build-sim -DCMAKE_PREFIX_PATH=/opt/homebrew
+```
+
+```bash
+cmake --build build-sim
+```
+
+```bash
+./build-sim/hzsim
+```
+
+Without a file it shows a launcher with the built-in programs (keys `1`-`3`); with a `.hzp`
+it runs that program at once (`./build-sim/hzsim tools/vm-examples/play.hzp`). When the
+program ends, its last screen stays until a key is pressed.
+
+| PC | HALTZ |
+|---|---|
+| keyboard | the Bluetooth keyboard (Ctrl+Option+Backspace halts) |
+| F12, held | BOOT button: halt, the monitor shows (C continue, N step, X end) |
+| left mouse button, dragged | thumbstick, from the screen's centre (80 pixels = full) |
+| right mouse button | stick click |
+| mouse wheel | knob |
+| F11 | screenshot (`hzsim-001.png`, ...) |
+| the terminal (type, then Enter) | the S3's USB console: `h` `c` `n` `x` `d` |
+
+The line under the screen shows the LED, the two buzzer voices (Hz), the knob and the stick.
+The VM runs at the Mac's speed (much faster than the S3 will) and the panel at 60 Hz, so
+use it to check behaviour, not timing. Options: `-z N` window scale, `-m` no sound, and for
+scripts `-H` (no window, no sound), `-k TEXT` (type keys), `-f N` (quit after N frames),
+`-o shot.png` (save the screen at the end). Tests:
+
+```bash
+python3 tools/test_hzsim.py
 ```
 
 ## Flashing the debug probe (Pico 2 W #2)

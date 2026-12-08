@@ -261,6 +261,12 @@ static void send_cursor(con_term_t *t) {
     t->sent_row = t->row;
 }
 
+void con_term_locate(con_term_t *t, uint8_t col, uint8_t row) {
+    flush_run(t);
+    t->col = col < CON_COLS ? col : CON_COLS - 1;
+    t->row = (uint8_t)(t->top + (row < t->height ? row : t->height - 1));
+}
+
 void con_term_flush(con_term_t *t) {
     flush_run(t);
     send_cursor(t);

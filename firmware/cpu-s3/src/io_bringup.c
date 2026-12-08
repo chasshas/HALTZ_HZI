@@ -31,6 +31,7 @@
 
 #include "gpu.h"
 #include "io.h"
+#include "vm_task.h"
 
 #define POINTER_SPRITE  HALTZ_GPU_SPRITE_CURSOR
 #define POINTER_PATTERN 255
@@ -273,9 +274,16 @@ bool io_bringup_poll(bool draw) {
     while (io_get_event(&ev, 0)) {
         switch (ev.type) {
         case IO_EV_KEY:
-            echo_key(&ev.u.key);
+            if (vm_active()) {
+                vm_key_event(&ev.u.key); /* the program's keyboard (vm_task.h) */
+            } else {
+                echo_key(&ev.u.key);
+            }
             break;
         case IO_EV_STICK:
+            if (vm_active()) {
+                break; /* the program reads the stick itself */
+            }
             if (ev.u.stick.pressed & HALTZ_IO_BTN_STICK) {
                 io_sfx(HALTZ_IO_SFX_CLICK, HALTZ_IO_VOICE_B);
             }
@@ -305,7 +313,7 @@ bool io_bringup_poll(bool draw) {
     io_input_t in;
     io_get_input(&in);
     bool up = io_is_up();
-    if (up && (!s_was_up || in.keyboard != s_had_keyboard)) {
+    if (up && !vm_active() && (!s_was_up || in.keyboard != s_had_keyboard)) {
         led_policy(in.keyboard);
     }
     s_was_up = up;
@@ -384,6 +392,11 @@ bool io_bringup_key(int c) {
 
 void io_bringup_redraw(void) {
     load_pointer();
+    io_input_t in;
+    io_get_input(&in);
+    if (io_is_up()) {
+        led_policy(in.keyboard); /* a VM program may have changed the LED */
+    }
 }
 
 void io_bringup_init(int row) {

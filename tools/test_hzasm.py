@@ -5,7 +5,8 @@
 
 1. Every opcode, assembled, disassembled by the C disassembler (hzrun -d) and assembled
    again, gives the same bytes. So the assembler, vm_opcodes.def and vm.c agree.
-2. The example programs in tools/vm-examples run and print what they should.
+2. The example programs in tools/vm-examples run and print what they should, and the S3's
+   built-in copy of them (firmware/cpu-s3/src/vm_builtin.c) is up to date.
 3. Mistakes in a source file give an error with the line number.
 Standard library only.
 """
@@ -101,7 +102,7 @@ def run(hzrun, image, *args):
 
 def test_examples(hzrun):
     with tempfile.TemporaryDirectory() as d:
-        for name in ("hello", "echo"):
+        for name in ("hello", "echo", "spin", "play"):
             check(hzasm.main([str(EXAMPLES / f"{name}.s"), "-o", f"{d}/{name}.hzp"]) == 0,
                   f"{name}.s assembles")
         r = run(hzrun, f"{d}/hello.hzp")
@@ -113,6 +114,11 @@ def test_examples(hzrun):
               f"echo output: {r.stdout!r}")
         r = run(hzrun, f"{d}/echo.hzp")
         check(r.returncode == 1 and r.stdout.endswith("NO KEYS\n"), "echo times out")
+        r = run(hzrun, f"{d}/spin.hzp", "-n", "11000000")
+        check(r.returncode == 4 and r.stdout.count(" k instructions/s\n") == 2,
+              f"spin reports twice in 11 M instructions: {r.stdout!r}")
+        r = run(hzrun, f"{d}/play.hzp", "-k", "hi\x1b", "-n", "100000")
+        check(r.returncode == 0 and r.stdout.endswith("\n\nhi\nBYE\n"), f"play: {r.stdout!r}")
         # The instruction limit stops a program.
         r = run(hzrun, f"{d}/echo.hzp", "-n", "50")
         check(r.returncode == 4, "-n stops the run (status 4)")
@@ -156,6 +162,9 @@ def main():
         print(f"no hzrun at {hzrun}: build it first "
               "(cmake -S shared/haltz_proto -B build-host -DHALTZ_BUILD_TESTS=ON)")
         return 1
+    gen = subprocess.run([sys.executable, str(ROOT / "tools" / "gen_vm_builtin.py"), "--check"],
+                         capture_output=True, text=True)
+    check(gen.returncode == 0, "firmware/cpu-s3/src/vm_builtin.c is up to date")
     for name, fn in (("opcode round trip", lambda: test_roundtrip(hzrun)),
                      ("examples", lambda: test_examples(hzrun)),
                      ("errors and expressions", test_errors)):

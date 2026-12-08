@@ -1,6 +1,7 @@
 # HALTZ VM v1 (provisional)
 
-Status: draft, rev 1, 2026-11-22. Goes with architecture-v1.md (CPU and Cartridges sections), gpu-protocol-v1.md and io-protocol-v1.md.
+Status: draft, rev 2, 2026-11-22.
+Rev 2: S3 side written (section 11). Goes with architecture-v1.md (CPU and Cartridges sections), gpu-protocol-v1.md and io-protocol-v1.md.
 Covers the HALTZ virtual CPU that runs programs on the S3: the machine, the instruction set and its encoding, the system calls, how a program is stopped and inspected, the program image and cartridge formats, and the assembler and PC tools.
 The single sources of truth are in `shared/haltz_proto/include/haltz/`: `vm_opcodes.def` (instructions), `vm_syscalls.def` (system calls) and `cart.h` (image header, card layout). The interpreter is `shared/haltz_proto/src/vm.c`. This document explains them.
 Points that add to architecture-v1: the cartridge header gets exact offsets and a `key_id` field (section 7), and CODE cards and KEY programs in flash use the same image format.
@@ -347,20 +348,26 @@ buf:    .zero   32                ; 32 zero bytes (.ds)
 - `hzrun` (built with the PC tests: `cmake -S shared/haltz_proto -B build-host -DHALTZ_BUILD_TESTS=ON`, then `cmake --build build-host`): runs a `.hzp` with the real interpreter. Console calls go to stdout; time is simulated (5 million instructions per second, FRAME adds 16 ms), so runs repeat exactly; video, sound and LED calls answer OK and do nothing (`-t` lists every call). `-d` disassembles, `-s` traces every instruction with the registers, `-n N` limits the run, `-k TEXT` types keys. Exit status: the EXIT code; 0 after HALT; 2 BRK; 3 fault; 4 limit; 1 bad file.
 - `build-host/haltz_proto_tests`: the ALU and every flag against a reference model written differently (14 values x 14 values x carry in x 17 operations), every branch condition after CMP, immediates, memory and wrap-around, stack and calls, every stop and fault, system call plumbing, the disassembler, the CRC-16 check value, the image header rules and the card block map.
 - `tools/test_hzasm.py`: every instruction assembled, disassembled by the C disassembler and assembled again must give the same bytes (assembler, .def files and `vm.c` agree); the examples run with the expected output; assembler errors.
+- `hzsim` (`tools/hzsim`, needs SDL2: `cmake -S tools/hzsim -B build-sim`, then `cmake --build build-sim`): the whole computer on the PC, for work without the boards. It runs the S3's own `vm_task.c`, `vm_sys.c`, `con_term.c`, `io_keys.c`, `gpu_cmds.c` and `io_cmds.c` (through a small ESP-IDF / FreeRTOS shim on POSIX threads), the GPU's `gpu_state.c` and `gpu_render.c` in a window at 60 Hz, and the I/O board's `tunes.c` and `ledfx.c` on the PC's speakers and a LED square under the screen. Every command is packed and unpacked with the shared pack rules on the way, as on the links. The PC keyboard is the Bluetooth keyboard; mouse drag = stick, right click = stick button, wheel = knob, F12 = BOOT, F11 = screenshot; the terminal is the USB console. Real time, not simulated: the VM runs at the PC's speed (SPIN shows 15-25 million instructions per second on HZI). `-H` (headless), `-k`, `-f` and `-o shot.png` are for scripts; `tools/test_hzsim.py` runs the examples in it and checks the screens.
 - Examples: `tools/vm-examples/hello.s` (122 bytes: text, a loop, a recursive factorial) and `echo.s` (keys, FRAME).
 
-## 11. S3 side (planned, architecture-v1 step 7)
-Not written yet. The plan:
-- A `vm` task pinned to core 1 runs the loop of section 2. VM memory: 64 KB from internal RAM (`heap_caps_malloc(..., MALLOC_CAP_INTERNAL)`), allocated once at boot.
-- System calls run on core 1 inside the VM task and call the existing drivers: `gpu_*()` (thread-safe, `gpu.h`), `io_*()` (`io.h`), the console engine, `io_get_input()` and a key queue fed from `io_get_event()`. FRAME = `gpu_present()` + `gpu_vsync()`.
-- Before the VM starts, the kernel takes the text layer from the boot console (the console window becomes the program's screen) and gives it back afterwards.
-- Loader: card -> image in PSRAM -> `haltz_cart_check()` -> `haltz_vm_load()`. Then the launcher, the monitor screen, LittleFS for KEY programs, and the power sequence.
-- Speed: not measured yet. A switch-based interpreter like `vm.c` usually needs a few tens of cycles per instruction, so roughly 5-10 million instructions per second at 240 MHz (to be measured on the board; `hzrun`'s 5 MIPS clock is a guess on purpose).
+## 11. S3 side
+Written 2026-11-22 (`firmware/cpu-s3/src/vm_task.c`, `vm_sys.c`, API in `vm_task.h`); not yet run on the boards, but run in `hzsim` (section 10) with HELLO, ECHO, SPIN and PLAY, the monitor included.
+- **The task.** `vm_start()` at boot allocates the 64 KB of VM memory from internal RAM and starts the `vm` task on core 1 (priority 2). Other tasks talk to it only through a command queue (run, halt, continue, step, end) and the key queue, so the VM itself needs no lock. While a program runs the task loops: commands, the BOOT button, `haltz_vm_run(1000)`, stop reasons, the console. After 100 ms without a yielding call it sleeps one tick, so core 1's idle task (watched by the task watchdog) gets its turn; costs about 1%.
+- **Starting.** `vm_run_image(image, len)` checks the image (`haltz_cart_check()`, CODE only for now) and queues it; the VM task loads it, sends GPU_INIT (a clean screen) and starts the program console on the whole text layer. The caller holds the system console (`con_hold`) for as long as `vm_active()` is true and takes the screen back afterwards.
+- **Built-in programs.** Until cards and files work, `firmware/cpu-s3/src/vm_builtin.c` holds whole images of `hello`, `spin` and `play` from `tools/vm-examples`, made by `tools/gen_vm_builtin.py` (`--check` in `tools/test_hzasm.py`). Bring-up screen keys `1` `2` `3` start them.
+- **Keys and stick.** The bring-up loop stays the one reader of I/O events; while a program is active it passes key events to `vm_key_event()` (presses go to the 16-entry KEY_GET queue; no key repeat yet) and leaves the stick, the pointer and the LED alone.
+- **The program console** is a second `con_term` engine (same as the system console) on rows 0-29. Console output is presented at least every 20 ms; FRAME presents everything at once and waits for vsync.
+- **Halting.** BOOT (debounced, checked between slices and during SLEEP_MS), Ctrl+Alt+Backspace on the keyboard, or `h` on the USB console. The LED turns red, sounds stop, the HALT sound plays, and the monitor shows.
+- **The monitor (first version).** Rows 24-29 over the program's picture: why it stopped, pc and the next instruction, r0-r7, sp, flags, steps. The cells it covers are read from the GPU shadow first (`gpu_read_text()`) and put back on continue; the text layer is switched on while it shows. A dump (registers, the next four instructions, instructions per second) goes to the serial console. Keys, from the keyboard or the USB console: C continue, N single step, X end the program (USB console also: `d` dump again).
+- **When the program ends** (EXIT, X): the console's last output is presented (found with `hzsim`: HELLO ends in its first slice, so before 2026-12-08 nothing it printed reached the panel), sounds stop, the volumes go back to 255, a summary line (exit code, instructions, time, speed) goes to the log, and the bring-up screen comes back with its LED pattern.
+- **Not there yet:** the save area (SAVE_READ/WRITE answer BUSY, CART_INFO reports save size 0), the pointer (POINTER is the screen centre), key repeat, a full-screen monitor with memory view and breakpoints, the launcher.
+- **Speed:** to be measured on the board with `spin` (it prints thousands of instructions per second). A switch-based interpreter usually needs a few tens of cycles per instruction, so roughly 5-10 million per second at 240 MHz is expected; `hzrun`'s 5 MIPS clock is a guess on purpose.
 
 ## 12. Bring-up order
 1. PC (done 2026-11-22): `vm.c`, `cart.c`, `hzasm.py`, `hzrun`, tests and examples.
-2. S3, VM task alone: a built-in test program (an image compiled into the firmware) runs on core 1 and prints on the TFT console; the BOOT button halts it; a register dump on the console.
-3. System calls: console, then video (a sprite demo in assembly), then input and sound.
+2. S3, VM task (written 2026-11-22, to try on the boards): key `1` runs HELLO on the TFT; key `2` runs SPIN, which prints its speed; BOOT halts it, the monitor shows, C continues, N steps, X ends.
+3. System calls (written with step 2): key `3` runs PLAY: the stick moves a ball sprite, the click plays a coin, typed keys beep and change the LED, Esc quits.
 4. RC522 driver (finishes architecture-v1 bring-up step 2): read a card, check the image, run it; pull the card -> halt. Burner mode: write a `.hzp` from the PC to a card.
 5. Monitor screen, launcher, LittleFS + KEY programs, power sequence.
 

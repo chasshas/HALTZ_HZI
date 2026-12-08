@@ -13,7 +13,7 @@ extern "C" {
 
 /* Two text rows from row (link, input). Loads the pointer sprite. */
 void io_bringup_init(int row);
-/* After a GPU_INIT: the pointer pattern and sprite again. */
+/* After a GPU_INIT: the pointer pattern and sprite again, and the bring-up's LED pattern. */
 void io_bringup_redraw(void);
 /* The two status rows (no PRESENT). */
 void io_bringup_draw(void);

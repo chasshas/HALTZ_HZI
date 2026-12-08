@@ -1,0 +1,151 @@
+/*
+ * hzsim: the GPU side of firmware/cpu-s3/src/gpu.h. Instead of the SPI link and Pico #1 there
+ * is one picture state (the GPU firmware's own gpu_state.c) and a 60 Hz panel drawn by the
+ * main thread with the GPU's renderer (gpu_render.c).
+ *
+ * Every command goes the way it goes on the boards: packed with the shared pack rules (what
+ * the S3 driver does), unpacked again (what the GPU does) and applied. PRESENT copies the
+ * picture to the panel's copy; the panel shows that copy. The drawing calls themselves
+ * (gpu_text_put, ...) are the firmware's gpu_cmds.c.
+ */
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "gpu.h"
+#include "gpu_render.h"
+#include "gpu_state.h"
+#include "haltz/msgs.h"
+#include "sim.h"
+
+#define PRESENT_WAIT_MS 200 /* about the S3 driver's frame timeout */
+#define BLINK_HALF_MS   250 /* cursor blink, 2 Hz, as on the GPU */
+
+static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t s_shown_cond = PTHREAD_COND_INITIALIZER;
+static gpu_state_t s_pic;   /* the GPU's picture: every command so far */
+static gpu_state_t s_panel; /* the picture at the last PRESENT */
+static uint8_t s_backlight = 255, s_panel_backlight = 255;
+static uint32_t s_presents;  /* PRESENTs so far */
+static uint32_t s_shown;     /* PRESENTs the panel has shown */
+static uint32_t s_rendered = 0xFFFFFFFFu;
+static int s_rendered_blink = -1;
+static pthread_t s_main_thread;
+
+void sim_gpu_init(void) {
+    gpu_state_init(&s_pic);
+    gpu_state_init(&s_panel);
+    s_main_thread = pthread_self();
+}
+
+static bool on_main_thread(void) {
+    return pthread_equal(pthread_self(), s_main_thread);
+}
+
+haltz_err_t gpu_cmd(const haltz_gpu_cmd_t *cmd) {
+    if (cmd == NULL || cmd->type == HALTZ_MSG_GPU_PRESENT ||
+        cmd->type == HALTZ_MSG_GPU_STATUS_REQ) {
+        return HALTZ_ERR_ARG;
+    }
+    uint8_t payload[HALTZ_MAX_PAYLOAD];
+    size_t n = 0;
+    haltz_err_t err = haltz_gpu_cmd_pack(cmd, payload, sizeof payload, &n);
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    static haltz_gpu_cmd_t rx; /* under s_lock */
+    pthread_mutex_lock(&s_lock);
+    err = haltz_gpu_cmd_unpack(&rx, cmd->type, payload, n);
+    if (err != HALTZ_OK) { /* pack accepted what unpack refuses: a shared library bug */
+        pthread_mutex_unlock(&s_lock);
+        fprintf(stderr, "hzsim: GPU refused %s (error %d) that the S3 side packed\n",
+                haltz_msg_name(cmd->type), (int)err);
+        return HALTZ_OK; /* the S3 driver wouldn't know either (a NAK only counts) */
+    }
+    if (rx.type == HALTZ_MSG_GPU_BACKLIGHT) {
+        s_backlight = rx.u.backlight.level;
+    } else {
+        gpu_state_apply(&s_pic, &rx);
+    }
+    pthread_mutex_unlock(&s_lock);
+    return HALTZ_OK;
+}
+
+uint16_t gpu_present(void) {
+    pthread_mutex_lock(&s_lock);
+    /* One PRESENT in flight: wait until the previous one is on the panel. The main thread
+     * (the launcher) is the panel itself, so it never waits. */
+    if (!on_main_thread()) {
+        while (s_shown != s_presents) {
+            if (!sim_cond_wait_ms(&s_shown_cond, &s_lock, PRESENT_WAIT_MS)) {
+                break;
+            }
+        }
+    }
+    memcpy(&s_panel, &s_pic, sizeof s_panel);
+    s_panel_backlight = s_backlight;
+    uint16_t id = (uint16_t)++s_presents;
+    pthread_mutex_unlock(&s_lock);
+    return id;
+}
+
+bool gpu_vsync(uint32_t timeout_ms) {
+    pthread_mutex_lock(&s_lock);
+    bool ok = true;
+    while (s_shown != s_presents) {
+        if (!sim_cond_wait_ms(&s_shown_cond, &s_lock, timeout_ms)) {
+            ok = s_shown == s_presents;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&s_lock);
+    return ok;
+}
+
+void gpu_read_text(uint8_t row, uint8_t nrows, uint8_t *ch, uint8_t *fg, uint8_t *bg) {
+    if (row >= HALTZ_GPU_TEXT_ROWS) {
+        return;
+    }
+    if (nrows > HALTZ_GPU_TEXT_ROWS - row) {
+        nrows = (uint8_t)(HALTZ_GPU_TEXT_ROWS - row);
+    }
+    size_t n = (size_t)nrows * HALTZ_GPU_TEXT_COLS;
+    pthread_mutex_lock(&s_lock);
+    memcpy(ch, s_pic.text_ch[row], n);
+    memcpy(fg, s_pic.text_fg[row], n);
+    memcpy(bg, s_pic.text_bg[row], n);
+    pthread_mutex_unlock(&s_lock);
+}
+
+uint8_t gpu_read_layers(void) {
+    pthread_mutex_lock(&s_lock);
+    uint8_t m = s_pic.layers;
+    pthread_mutex_unlock(&s_lock);
+    return m;
+}
+
+bool sim_gpu_frame(uint16_t *fb, uint8_t *backlight) {
+    int blink = (int)((sim_ms() / BLINK_HALF_MS) % 2 == 0);
+    pthread_mutex_lock(&s_lock);
+    bool blinks = gpu_state_cursor_blinks(&s_panel);
+    bool redraw = s_rendered != s_presents || (blinks && blink != s_rendered_blink);
+    if (redraw) {
+        gpu_render_rect(&s_panel, 0, 0, HALTZ_GPU_SCREEN_W, HALTZ_GPU_SCREEN_H, blink != 0, fb);
+        s_rendered = s_presents;
+        s_rendered_blink = blink;
+    }
+    *backlight = s_panel_backlight;
+    if (s_shown != s_presents) {
+        s_shown = s_presents;
+        pthread_cond_broadcast(&s_shown_cond);
+    }
+    pthread_mutex_unlock(&s_lock);
+    return redraw;
+}
+
+uint32_t sim_gpu_presents(void) {
+    pthread_mutex_lock(&s_lock);
+    uint32_t n = s_presents;
+    pthread_mutex_unlock(&s_lock);
+    return n;
+}

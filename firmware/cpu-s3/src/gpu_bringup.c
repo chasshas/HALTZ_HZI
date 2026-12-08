@@ -38,6 +38,8 @@
 #include "gpu.h"
 #include "haltz/msgs.h"
 #include "io_bringup.h"
+#include "vm_builtin.h"
+#include "vm_task.h"
 
 #define UPDATE_MS        500
 #define STRESS_FRAME_MS  16
@@ -86,7 +88,7 @@ static void draw_screen(void) {
     gpu_text_print(2, ROW_SEP, HALTZ_COLOR_YELLOW, 0, " log ");
     gpu_text_fill(0, ROW_KEYS, HALTZ_GPU_TEXT_COLS, 1, ' ', C_DIM, HALTZ_COLOR_DARK_BLUE);
     gpu_text_print(1, ROW_KEYS, C_DIM, HALTZ_COLOR_DARK_BLUE,
-                   "GPU s f r t g  IO i p b l c e k");
+                   "GPU s f r t g  IO i p b l c e k  VM 1-3");
 }
 
 static void update_screen(void) {
@@ -385,6 +387,28 @@ static void demo_run(void) {
     screen_give_back();
 }
 
+/* ---- VM programs ------------------------------------------------------------------------- */
+
+static void vm_help(void) {
+    printf("VM programs:");
+    for (size_t i = 0; i < vm_builtin_count; i++) {
+        printf(" %u %s", (unsigned)(i + 1), vm_builtins[i].title);
+    }
+    printf("\n");
+}
+
+/* The program gets the screen (the log keeps recording); the main loop gives it back when
+ * vm_active() turns false. */
+static void vm_program_start(size_t index) {
+    const vm_builtin_t *p = &vm_builtins[index];
+    screen_take();
+    haltz_err_t err = vm_run_image(p->image, p->len);
+    if (err != HALTZ_OK) {
+        printf("vm: can't start %s (error %d)\n", p->title, (int)err);
+        screen_give_back();
+    }
+}
+
 /* ---- main loop --------------------------------------------------------------------------- */
 
 static bool s_usb_keys;
@@ -433,13 +457,33 @@ void gpu_bringup_run(void) {
     }
     printf("keys: s stats, f 4/10 MHz, r reset GPU,\n      t stress test, g demo\n");
     io_bringup_help();
+    vm_help();
 
     stress_t stress = {0};
     int64_t next_update = 0;
+    bool vm_was_active = false;
     for (;;) {
         int c = read_key();
         if (c != EOF && stress.on) {
             stress_end(&stress);
+            continue;
+        }
+        bool vm_on = vm_active();
+        if (vm_was_active && !vm_on) {
+            screen_give_back(); /* the program ended */
+        }
+        vm_was_active = vm_on;
+        if (vm_on) {
+            if (c != EOF) {
+                vm_console_key(c); /* h c n x d: the monitor */
+            }
+            io_bringup_poll(false); /* keys and the stick go to the program */
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+        if (c >= '1' && c <= '9' && (size_t)(c - '1') < vm_builtin_count) {
+            vm_program_start((size_t)(c - '1'));
+            vm_was_active = true;
             continue;
         }
         switch (c) {
@@ -472,6 +516,7 @@ void gpu_bringup_run(void) {
             if (!io_bringup_key(c)) {
                 printf("keys: s stats, f 4/10 MHz, r reset GPU,\n      t stress test, g demo\n");
                 io_bringup_help();
+                vm_help();
             }
             break;
         }

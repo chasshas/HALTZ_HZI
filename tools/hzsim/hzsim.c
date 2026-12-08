@@ -1,0 +1,675 @@
+/*
+ * hzsim: the HALTZ computer on the PC, for working without the boards.
+ *
+ *   hzsim [options] [program.hzp]
+ *     -z N      window scale (1-6, default 3); the window can also be resized
+ *     -m        no sound
+ *     -H        headless: no window, no sound (for scripts and tests)
+ *     -k TEXT   type TEXT on the keyboard ("\n" in TEXT is Enter, \033 is Esc), from 0.5 s
+ *     -f N      quit after N frames (60 per second)
+ *     -o FILE   save the screen as PNG when quitting
+ *
+ * It runs the CPU firmware's own VM task (vm_task.c), system calls (vm_sys.c), console
+ * (con_term.c), keyboard decoding (io_keys.c) and drawing / sound calls (gpu_cmds.c,
+ * io_cmds.c), the GPU firmware's picture state and renderer, and the I/O firmware's sound
+ * sequencer and LED patterns. Only the links, the drivers and the hardware are replaced
+ * (sim_gpu.c, sim_io.c, shim.c).
+ *
+ * PC keys: the keyboard is the Bluetooth keyboard (Ctrl+Option+Backspace halts, as on the
+ * boards). F12 (held) is the BOOT button, F11 saves a screenshot. Mouse: drag with the left
+ * button = the thumbstick (from the screen's centre), right button = the stick click, wheel =
+ * the knob. Typed into the terminal (then Enter): the S3's USB console keys (h c n x d).
+ *
+ * With a program, it starts at once; without, the launcher lists the built-in programs.
+ * Exit status (headless): 0 when the program ended, 4 when -f stopped it, 1 when the file
+ * can't be loaded.
+ */
+#include <errno.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#define SDL_MAIN_HANDLED
+#include <SDL.h>
+
+#include "board_pins.h"
+#include "driver/gpio.h"
+#include "esp_timer.h"
+#include "gpu.h"
+#include "gpu_render.h"
+#include "gpu_state.h"
+#include "haltz/cart.h"
+#include "haltz/vm.h"
+#include "io.h"
+#include "io_keys.h"
+#include "sim.h"
+#include "vm_builtin.h"
+#include "vm_task.h"
+
+#define SCREEN_W    HALTZ_GPU_SCREEN_W
+#define SCREEN_H    HALTZ_GPU_SCREEN_H
+#define BAR_H       8 /* status line under the screen: LED, voices, knob, stick */
+#define FRAME_US    16667
+#define AUDIO_RATE  48000
+#define STICK_RANGE 80 /* screen pixels from the centre for a full stick */
+#define KEY_START_FRAMES 30
+#define KEY_FRAMES       3 /* -k: frames per press and per release */
+#define MAX_PROGRAMS     10
+
+typedef struct {
+    const char *title;
+    const uint8_t *image;
+    size_t len;
+} program_t;
+
+volatile bool sim_boot_pressed;
+
+static program_t s_progs[MAX_PROGRAMS];
+static size_t s_nprogs;
+static const char *s_running_title = "";
+/* What the main thread shows while no program is active. */
+static enum { SCR_LAUNCHER, SCR_PROGRAM, SCR_ENDED } s_screen;
+static bool s_headless;
+
+static haltz_io_keys_t s_keys;
+static bool s_caps;
+
+static uint16_t s_fb[SCREEN_H * SCREEN_W];
+static uint16_t s_bar_fb[BAR_H * SCREEN_W];
+static gpu_state_t s_bar;
+
+/* ---- the BOOT button --------------------------------------------------------------------- */
+
+int gpio_get_level(gpio_num_t pin) {
+    return pin == PIN_HALT_BUTTON && sim_boot_pressed ? 0 : 1;
+}
+
+/* ---- programs and the launcher ----------------------------------------------------------- */
+
+static void launcher_draw(void) {
+    gpu_init_picture();
+    gpu_text_print(1, 1, HALTZ_COLOR_YELLOW, 0, "HALTZ SIMULATOR");
+    gpu_text_print(1, 3, HALTZ_COLOR_LIGHT_GREY, 0, "Press a number to run a program:");
+    for (size_t i = 0; i < s_nprogs; i++) {
+        char line[41];
+        snprintf(line, sizeof line, "%u  %s", (unsigned)((i + 1) % 10), s_progs[i].title);
+        gpu_text_print(3, (uint8_t)(5 + i), HALTZ_COLOR_WHITE, 0, line);
+    }
+    gpu_text_print(1, 22, HALTZ_COLOR_LIGHT_BLUE, 0, "F12 (hold)   BOOT button: halt");
+    gpu_text_print(1, 23, HALTZ_COLOR_LIGHT_BLUE, 0, "mouse drag   thumbstick");
+    gpu_text_print(1, 24, HALTZ_COLOR_LIGHT_BLUE, 0, "right click  stick button");
+    gpu_text_print(1, 25, HALTZ_COLOR_LIGHT_BLUE, 0, "wheel        knob");
+    gpu_text_print(1, 26, HALTZ_COLOR_LIGHT_BLUE, 0, "F11          screenshot");
+    gpu_text_print(1, 28, HALTZ_COLOR_DARK_GREY, 0, "Monitor: C continue, N step, X exit");
+    gpu_present();
+    io_led(HALTZ_IO_LED_BREATHE, 0, 0, 255, 2000, 0); /* standing by, as at boot */
+    s_screen = SCR_LAUNCHER;
+}
+
+/* The program ended: its last picture stays, with a line at the bottom, until a key. */
+static void ended_draw(void) {
+    gpu_layers(gpu_read_layers() | HALTZ_GPU_LAYER_TEXT);
+    gpu_text_fill(0, HALTZ_GPU_TEXT_ROWS - 1, HALTZ_GPU_TEXT_COLS, 1, ' ', HALTZ_COLOR_BLACK,
+                  HALTZ_COLOR_LIGHT_GREY);
+    gpu_text_print(1, HALTZ_GPU_TEXT_ROWS - 1, HALTZ_COLOR_BLACK, HALTZ_COLOR_LIGHT_GREY,
+                   "Program ended. Press any key.");
+    gpu_text_cursor(0, 0, HALTZ_GPU_CURSOR_OFF);
+    gpu_present();
+    io_led(HALTZ_IO_LED_BREATHE, 0, 0, 255, 2000, 0);
+    s_screen = SCR_ENDED;
+}
+
+static void program_start(size_t i) {
+    if (i >= s_nprogs || vm_active()) {
+        return;
+    }
+    haltz_err_t err = vm_run_image(s_progs[i].image, s_progs[i].len);
+    if (err != HALTZ_OK) {
+        printf("hzsim: can't start %s (error %d)\n", s_progs[i].title, (int)err);
+        return;
+    }
+    io_led(HALTZ_IO_LED_SOLID, 0, 160, 0, 0, 0); /* green: running */
+    s_running_title = s_progs[i].title;
+    s_screen = SCR_PROGRAM;
+}
+
+static void launcher_key(int ch) {
+    if (s_screen == SCR_ENDED) {
+        launcher_draw();
+    } else if (ch >= '0' && ch <= '9') {
+        program_start(ch == '0' ? 9 : (size_t)(ch - '1'));
+    }
+}
+
+static int load_file(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) {
+        fprintf(stderr, "hzsim: can't open %s: %s\n", path, strerror(errno));
+        return -1;
+    }
+    static uint8_t buf[HALTZ_CART_HEADER_LEN + HALTZ_VM_MEM_SIZE + 1];
+    size_t n = fread(buf, 1, sizeof buf, f);
+    fclose(f);
+    haltz_cart_header_t h;
+    haltz_err_t err = n < HALTZ_CART_HEADER_LEN
+                          ? HALTZ_ERR_BAD_LEN
+                          : haltz_cart_check(buf, buf + HALTZ_CART_HEADER_LEN,
+                                             n - HALTZ_CART_HEADER_LEN, &h);
+    if (err != HALTZ_OK) {
+        fprintf(stderr, "hzsim: %s is not a program image (error %d)\n", path, (int)err);
+        return -1;
+    }
+    static char title[HALTZ_CART_TITLE_LEN + 1];
+    memcpy(title, h.title, sizeof title);
+    s_progs[s_nprogs] = (program_t){title, buf, n};
+    return (int)s_nprogs++;
+}
+
+/* ---- keyboard ---------------------------------------------------------------------------- */
+
+static void key_event(const io_key_event_t *ev, void *ctx) {
+    (void)ctx;
+    if (vm_active()) {
+        vm_key_event(ev); /* the program's keyboard, and the monitor's keys */
+    } else if (ev->down) {
+        launcher_key(ev->ch);
+    }
+}
+
+/* A new keyboard state, as IO_KEYS would bring it: input state first, then the events. */
+static void keys_set(const haltz_io_keys_t *next) {
+    sim_io_set_keys(next);
+    io_keys_diff(&s_keys, next, &s_caps, key_event, NULL);
+    s_keys = *next;
+}
+
+static void keys_from_sdl(void) {
+    const Uint8 *ks = SDL_GetKeyboardState(NULL);
+    haltz_io_keys_t next = {0};
+    for (int sc = HALTZ_IO_USAGE_FIRST; sc <= HALTZ_IO_USAGE_LAST; sc++) {
+        if (!ks[sc] || sc == SDL_SCANCODE_F11 || sc == SDL_SCANCODE_F12 ||
+            sc == SDL_SCANCODE_CAPSLOCK) {
+            continue;
+        }
+        if (next.count < HALTZ_IO_KEYS_MAX) {
+            next.usages[next.count++] = (uint8_t)sc; /* SDL scancodes are HID usages */
+        }
+    }
+    for (int b = 0; b < 8; b++) {
+        if (ks[SDL_SCANCODE_LCTRL + b]) {
+            next.modifiers |= (uint8_t)(1u << b);
+        }
+    }
+    /* Caps Lock: the PC keeps the toggle (macOS reports the lock, not the key). */
+    s_caps = (SDL_GetModState() & KMOD_CAPS) != 0;
+    keys_set(&next);
+}
+
+/* -k: the key and Shift for a character (US layout). False if there's none. */
+static bool usage_for(char c, uint8_t *usage, bool *shift) {
+    static const char plain[] = "-=[]\\;'`,./";
+    static const char shifted[] = "_+{}|:\"~<>?";
+    static const uint8_t punct[] = {0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x33,
+                                    0x34, 0x35, 0x36, 0x37, 0x38};
+    static const char digit_shift[] = ")!@#$%^&*(";
+    *shift = false;
+    if (c >= 'a' && c <= 'z') {
+        *usage = (uint8_t)(HALTZ_KEY_A + (c - 'a'));
+    } else if (c >= 'A' && c <= 'Z') {
+        *usage = (uint8_t)(HALTZ_KEY_A + (c - 'A'));
+        *shift = true;
+    } else if (c >= '1' && c <= '9') {
+        *usage = (uint8_t)(HALTZ_KEY_1 + (c - '1'));
+    } else if (c == '0') {
+        *usage = HALTZ_KEY_0;
+    } else if (c == '\n') {
+        *usage = HALTZ_KEY_ENTER;
+    } else if (c == 27) {
+        *usage = HALTZ_KEY_ESCAPE;
+    } else if (c == '\b') {
+        *usage = HALTZ_KEY_BACKSPACE;
+    } else if (c == '\t') {
+        *usage = HALTZ_KEY_TAB;
+    } else if (c == ' ') {
+        *usage = HALTZ_KEY_SPACE;
+    } else if (c != 0 && strchr(digit_shift, c) != NULL) {
+        int d = (int)(strchr(digit_shift, c) - digit_shift);
+        *usage = d == 0 ? HALTZ_KEY_0 : (uint8_t)(HALTZ_KEY_1 + d - 1);
+        *shift = true;
+    } else if (c != 0 && strchr(plain, c) != NULL) {
+        *usage = punct[strchr(plain, c) - plain];
+    } else if (c != 0 && strchr(shifted, c) != NULL) {
+        *usage = punct[strchr(shifted, c) - shifted];
+        *shift = true;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+/* -k: one step per frame; a character is pressed for KEY_FRAMES, then released. */
+static void typed_keys_tick(const char *text, unsigned frame) {
+    static size_t pos;
+    static unsigned next_frame = KEY_START_FRAMES;
+    static bool down;
+    if (text == NULL || frame < next_frame) {
+        return;
+    }
+    if (down) {
+        haltz_io_keys_t none = {0};
+        keys_set(&none);
+        down = false;
+        next_frame = frame + KEY_FRAMES;
+        return;
+    }
+    while (text[pos] != '\0') {
+        uint8_t usage;
+        bool shift;
+        if (!usage_for(text[pos++], &usage, &shift)) {
+            continue;
+        }
+        haltz_io_keys_t k = {.modifiers = shift ? HALTZ_IO_MOD_LSHIFT : 0, .count = 1};
+        k.usages[0] = usage;
+        keys_set(&k);
+        down = true;
+        next_frame = frame + KEY_FRAMES;
+        return;
+    }
+}
+
+/* ---- the USB console: the terminal's stdin --------------------------------------------- */
+
+static pthread_mutex_t s_stdin_lock = PTHREAD_MUTEX_INITIALIZER;
+static char s_stdin_buf[64];
+static size_t s_stdin_n;
+
+static void *stdin_thread(void *arg) {
+    (void)arg;
+    int c;
+    while ((c = getchar()) != EOF) {
+        pthread_mutex_lock(&s_stdin_lock);
+        if (s_stdin_n < sizeof s_stdin_buf) {
+            s_stdin_buf[s_stdin_n++] = (char)c;
+        }
+        pthread_mutex_unlock(&s_stdin_lock);
+    }
+    return NULL;
+}
+
+static void stdin_poll(void) {
+    char buf[sizeof s_stdin_buf];
+    pthread_mutex_lock(&s_stdin_lock);
+    size_t n = s_stdin_n;
+    memcpy(buf, s_stdin_buf, n);
+    s_stdin_n = 0;
+    pthread_mutex_unlock(&s_stdin_lock);
+    for (size_t i = 0; i < n; i++) {
+        if (vm_active()) {
+            vm_console_key(buf[i]); /* h c n x d */
+        } else {
+            launcher_key(buf[i]);
+        }
+    }
+}
+
+/* ---- status line ------------------------------------------------------------------------- */
+
+static void bar_draw(int16_t sx, int16_t sy, uint8_t sbtn, uint8_t knob) {
+    uint16_t hz[2];
+    sim_io_voices(hz);
+    char line[64], a[8], b[8];
+    snprintf(a, sizeof a, hz[0] ? "%5u" : "    -", hz[0]);
+    snprintf(b, sizeof b, hz[1] ? "%5u" : "    -", hz[1]);
+    /* 38 columns: "   A  440 B    -  K128  X+1000 Y-1000*" (* = stick button) */
+    snprintf(line, sizeof line, "   A%s B%s  K%3u  X%+5d Y%+5d%s", a, b, knob, sx, sy,
+             sbtn ? "*" : "");
+    for (int c = 0; c < HALTZ_GPU_TEXT_COLS; c++) {
+        s_bar.text_ch[0][c] = c < (int)strlen(line) ? (uint8_t)line[c] : ' ';
+        s_bar.text_fg[0][c] = HALTZ_COLOR_LIGHT_GREY;
+        s_bar.text_bg[0][c] = HALTZ_COLOR_BLACK;
+    }
+    gpu_render_rect(&s_bar, 0, 0, SCREEN_W, BAR_H, false, s_bar_fb);
+}
+
+/* ---- PNG (stored deflate blocks, no zlib) ------------------------------------------------ */
+
+static uint32_t crc32_update(uint32_t c, const uint8_t *p, size_t n) {
+    static uint32_t table[256];
+    if (table[1] == 0) {
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t v = i;
+            for (int k = 0; k < 8; k++) {
+                v = (v & 1) ? 0xEDB88320u ^ (v >> 1) : v >> 1;
+            }
+            table[i] = v;
+        }
+    }
+    c = ~c;
+    for (size_t i = 0; i < n; i++) {
+        c = table[(c ^ p[i]) & 0xFF] ^ (c >> 8);
+    }
+    return ~c;
+}
+
+static void put32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
+}
+
+static void png_chunk(FILE *f, const char *type, const uint8_t *data, uint32_t len) {
+    uint8_t b[8];
+    put32(b, len);
+    memcpy(b + 4, type, 4);
+    fwrite(b, 1, 8, f);
+    fwrite(data, 1, len, f);
+    put32(b, crc32_update(crc32_update(0, (const uint8_t *)type, 4), data, len));
+    fwrite(b, 1, 4, f);
+}
+
+/* The screen as it is on the panel (backlight not applied), 320 x 240 RGB. */
+static bool png_write(const char *path, const uint16_t *fb) {
+    enum { ROW = 1 + SCREEN_W * 3, RAW = ROW * SCREEN_H };
+    static uint8_t raw[RAW], z[RAW + RAW / 65535 * 5 + 64];
+    for (int y = 0; y < SCREEN_H; y++) {
+        uint8_t *r = &raw[y * ROW];
+        r[0] = 0; /* filter: none */
+        for (int x = 0; x < SCREEN_W; x++) {
+            uint16_t c = fb[y * SCREEN_W + x];
+            r[1 + x * 3] = (uint8_t)(((c >> 11) & 31) * 255 / 31);
+            r[2 + x * 3] = (uint8_t)(((c >> 5) & 63) * 255 / 63);
+            r[3 + x * 3] = (uint8_t)((c & 31) * 255 / 31);
+        }
+    }
+    size_t zn = 0;
+    z[zn++] = 0x78;
+    z[zn++] = 0x01;
+    uint32_t s1 = 1, s2 = 0;
+    for (size_t off = 0; off < RAW;) {
+        size_t k = RAW - off < 65535 ? RAW - off : 65535;
+        z[zn++] = off + k == RAW ? 1 : 0;
+        z[zn++] = (uint8_t)k;
+        z[zn++] = (uint8_t)(k >> 8);
+        z[zn++] = (uint8_t)~k;
+        z[zn++] = (uint8_t)(~k >> 8);
+        memcpy(&z[zn], &raw[off], k);
+        for (size_t i = 0; i < k; i++) {
+            s1 = (s1 + raw[off + i]) % 65521;
+            s2 = (s2 + s1) % 65521;
+        }
+        zn += k;
+        off += k;
+    }
+    put32(&z[zn], (s2 << 16) | s1);
+    zn += 4;
+    FILE *f = fopen(path, "wb");
+    if (f == NULL) {
+        fprintf(stderr, "hzsim: can't write %s: %s\n", path, strerror(errno));
+        return false;
+    }
+    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    fwrite(sig, 1, 8, f);
+    uint8_t ihdr[13];
+    put32(ihdr, SCREEN_W);
+    put32(ihdr + 4, SCREEN_H);
+    ihdr[8] = 8;  /* bit depth */
+    ihdr[9] = 2;  /* RGB */
+    ihdr[10] = ihdr[11] = ihdr[12] = 0;
+    png_chunk(f, "IHDR", ihdr, sizeof ihdr);
+    png_chunk(f, "IDAT", z, (uint32_t)zn);
+    png_chunk(f, "IEND", NULL, 0);
+    fclose(f);
+    return true;
+}
+
+/* ---- main -------------------------------------------------------------------------------- */
+
+static void audio_cb(void *user, Uint8 *stream, int len) {
+    (void)user;
+    sim_io_audio((int16_t *)stream, len / 2, AUDIO_RATE);
+}
+
+static void usage(void) {
+    fprintf(stderr,
+            "usage: hzsim [-z scale] [-m] [-H] [-k text] [-f frames] [-o shot.png] "
+            "[program.hzp]\n");
+    exit(1);
+}
+
+int main(int argc, char **argv) {
+    int scale = 3;
+    bool mute = false;
+    const char *keys = NULL, *shot = NULL, *file = NULL;
+    long max_frames = 0;
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (strcmp(a, "-m") == 0) {
+            mute = true;
+        } else if (strcmp(a, "-H") == 0) {
+            s_headless = true;
+        } else if (strcmp(a, "-z") == 0 && i + 1 < argc) {
+            scale = atoi(argv[++i]);
+            if (scale < 1 || scale > 6) {
+                usage();
+            }
+        } else if (strcmp(a, "-k") == 0 && i + 1 < argc) {
+            keys = argv[++i];
+        } else if (strcmp(a, "-f") == 0 && i + 1 < argc) {
+            max_frames = atol(argv[++i]);
+        } else if (strcmp(a, "-o") == 0 && i + 1 < argc) {
+            shot = argv[++i];
+        } else if (a[0] == '-' || file != NULL) {
+            usage();
+        } else {
+            file = a;
+        }
+    }
+    setvbuf(stdout, NULL, _IOLBF, 0);
+
+    sim_clock_init();
+    sim_gpu_init();
+    sim_io_init();
+    gpu_state_init(&s_bar);
+    if (vm_start() != ESP_OK) {
+        fprintf(stderr, "hzsim: vm_start failed\n");
+        return 1;
+    }
+    for (size_t i = 0; i < vm_builtin_count && s_nprogs < MAX_PROGRAMS - 1; i++) {
+        s_progs[s_nprogs++] =
+            (program_t){vm_builtins[i].title, vm_builtins[i].image, vm_builtins[i].len};
+    }
+    int file_prog = -1;
+    if (file != NULL && (file_prog = load_file(file)) < 0) {
+        return 1;
+    }
+
+    SDL_Window *win = NULL;
+    SDL_Renderer *ren = NULL;
+    SDL_Texture *tex = NULL, *bar_tex = NULL;
+    SDL_AudioDeviceID audio = 0;
+    if (!s_headless) {
+        if (SDL_Init(SDL_INIT_VIDEO | (mute ? 0 : SDL_INIT_AUDIO)) != 0) {
+            fprintf(stderr, "hzsim: SDL_Init: %s\n", SDL_GetError());
+            return 1;
+        }
+        SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
+        win = SDL_CreateWindow("HALTZ sim", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                               SCREEN_W * scale, (SCREEN_H + BAR_H) * scale,
+                               SDL_WINDOW_RESIZABLE);
+        ren = win ? SDL_CreateRenderer(win, -1, 0) : NULL;
+        if (ren == NULL) {
+            fprintf(stderr, "hzsim: window: %s\n", SDL_GetError());
+            return 1;
+        }
+        SDL_RenderSetLogicalSize(ren, SCREEN_W, SCREEN_H + BAR_H);
+        SDL_RenderSetIntegerScale(ren, SDL_TRUE);
+        tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING,
+                                SCREEN_W, SCREEN_H);
+        bar_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING,
+                                    SCREEN_W, BAR_H);
+        if (!mute) {
+            SDL_AudioSpec want = {.freq = AUDIO_RATE,
+                                  .format = AUDIO_S16SYS,
+                                  .channels = 1,
+                                  .samples = 512,
+                                  .callback = audio_cb};
+            audio = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);
+            if (audio == 0) {
+                fprintf(stderr, "hzsim: no sound: %s\n", SDL_GetError());
+            } else {
+                SDL_PauseAudioDevice(audio, 0);
+            }
+        }
+    }
+    pthread_t th;
+    pthread_create(&th, NULL, stdin_thread, NULL);
+    pthread_detach(th);
+
+    launcher_draw();
+    if (file_prog >= 0) {
+        program_start((size_t)file_prog);
+    }
+
+    int16_t stick_x = 0, stick_y = 0;
+    uint8_t stick_btn = 0, knob = 128;
+    bool dragging = false;
+    int shots = 0, status = 0;
+    char title[96] = "";
+    int64_t next_us = 0;
+    for (unsigned frame = 0;; frame++) {
+        bool quit = false;
+        if (!s_headless) {
+            SDL_Event e;
+            while (SDL_PollEvent(&e)) {
+                switch (e.type) {
+                case SDL_QUIT: quit = true; break;
+                case SDL_KEYDOWN:
+                case SDL_KEYUP:
+                    if (e.key.keysym.scancode == SDL_SCANCODE_F12) {
+                        sim_boot_pressed = e.type == SDL_KEYDOWN;
+                    } else if (e.key.keysym.scancode == SDL_SCANCODE_F11 &&
+                               e.type == SDL_KEYDOWN && !e.key.repeat) {
+                        char path[32];
+                        snprintf(path, sizeof path, "hzsim-%03d.png", ++shots);
+                        if (png_write(path, s_fb)) {
+                            printf("hzsim: screenshot %s\n", path);
+                        }
+                    }
+                    if (!e.key.repeat) {
+                        keys_from_sdl();
+                    }
+                    break;
+                case SDL_MOUSEBUTTONDOWN:
+                case SDL_MOUSEBUTTONUP:
+                    if (e.button.button == SDL_BUTTON_LEFT) {
+                        dragging = e.type == SDL_MOUSEBUTTONDOWN;
+                        SDL_CaptureMouse(dragging ? SDL_TRUE : SDL_FALSE);
+                    } else if (e.button.button == SDL_BUTTON_RIGHT) {
+                        stick_btn = e.type == SDL_MOUSEBUTTONDOWN ? HALTZ_IO_BTN_STICK : 0;
+                    }
+                    /* fall through: the position */
+                case SDL_MOUSEMOTION: {
+                    int mx = e.type == SDL_MOUSEMOTION ? e.motion.x : e.button.x;
+                    int my = e.type == SDL_MOUSEMOTION ? e.motion.y : e.button.y;
+                    if (dragging) {
+                        long x = (long)(mx - SCREEN_W / 2) * HALTZ_IO_AXIS_MAX / STICK_RANGE;
+                        long y = (long)(SCREEN_H / 2 - my) * HALTZ_IO_AXIS_MAX / STICK_RANGE;
+                        stick_x = (int16_t)(x > 1000 ? 1000 : x < -1000 ? -1000 : x);
+                        stick_y = (int16_t)(y > 1000 ? 1000 : y < -1000 ? -1000 : y);
+                    } else {
+                        stick_x = stick_y = 0;
+                    }
+                    break;
+                }
+                case SDL_MOUSEWHEEL: {
+                    int k = knob + e.wheel.y * 8;
+                    knob = (uint8_t)(k < 0 ? 0 : k > 255 ? 255 : k);
+                    sim_io_set_knob(knob);
+                    break;
+                }
+                case SDL_WINDOWEVENT:
+                    if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                        sim_boot_pressed = false;
+                    }
+                    break;
+                default: break;
+                }
+            }
+            sim_io_set_stick(stick_x, stick_y, stick_btn);
+        }
+        typed_keys_tick(keys, frame);
+        stdin_poll();
+
+        if (s_screen == SCR_PROGRAM && !vm_active()) { /* the program ended */
+            if (s_headless) {
+                uint8_t bl;
+                sim_gpu_frame(s_fb, &bl); /* its last picture, for -o */
+                break;
+            }
+            ended_draw();
+        }
+        if (audio == 0) {
+            sim_io_tick();
+        }
+
+        uint8_t backlight;
+        bool changed = sim_gpu_frame(s_fb, &backlight);
+        if (!s_headless) {
+            if (changed) {
+                SDL_UpdateTexture(tex, NULL, s_fb, SCREEN_W * 2);
+            }
+            bar_draw(stick_x, stick_y, stick_btn, knob);
+            SDL_UpdateTexture(bar_tex, NULL, s_bar_fb, SCREEN_W * 2);
+            SDL_SetTextureColorMod(tex, backlight, backlight, backlight);
+            SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+            SDL_RenderClear(ren);
+            SDL_RenderCopy(ren, tex, NULL, &(SDL_Rect){0, 0, SCREEN_W, SCREEN_H});
+            SDL_RenderCopy(ren, bar_tex, NULL, &(SDL_Rect){0, SCREEN_H, SCREEN_W, BAR_H});
+            uint8_t rgb[3];
+            sim_io_led(rgb);
+            SDL_SetRenderDrawColor(ren, rgb[0], rgb[1], rgb[2], 255);
+            SDL_RenderFillRect(ren, &(SDL_Rect){4, SCREEN_H + 1, 12, BAR_H - 2});
+            SDL_RenderPresent(ren);
+
+            char t[96];
+            vm_state_t st = vm_get_state();
+            snprintf(t, sizeof t, "HALTZ sim - %s", !vm_active() ? "launcher" : "");
+            if (vm_active()) {
+                snprintf(t, sizeof t, "HALTZ sim - %s %s", s_running_title,
+                         st == VM_STOPPED ? "(halted: C N X)" : "");
+            }
+            if (strcmp(t, title) != 0) {
+                memcpy(title, t, sizeof title);
+                SDL_SetWindowTitle(win, title);
+            }
+        }
+
+        if (quit || (max_frames > 0 && (long)frame + 1 >= max_frames)) {
+            if (s_headless && vm_active()) {
+                status = 4;
+            }
+            break;
+        }
+        int64_t now = esp_timer_get_time();
+        if (next_us == 0 || now - next_us > 100000) {
+            next_us = now; /* first frame, or far behind (window dragged): start again */
+        }
+        next_us += FRAME_US;
+        sim_sleep_us(next_us - esp_timer_get_time());
+    }
+
+    if (shot != NULL && png_write(shot, s_fb)) {
+        printf("hzsim: screen saved to %s\n", shot);
+    }
+    if (!s_headless) {
+        if (audio != 0) {
+            SDL_CloseAudioDevice(audio);
+        }
+        SDL_Quit();
+    }
+    fflush(stdout);
+    _exit(status); /* the VM task may still be running */
+}

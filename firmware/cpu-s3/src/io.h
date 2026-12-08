@@ -111,6 +111,9 @@ void io_get_input(io_input_t *out);
 /* ---- commands (protocol section 6). All return HALTZ_OK or the pack error. --------------- */
 
 haltz_err_t io_cmd(const haltz_io_cmd_t *cmd);
+/* The calls below (io_cmds.c) build commands for io_cmd(). io_start() calls io_cmds_init()
+ * (io_notes' lock); before that io_notes() returns HALTZ_ERR_BUSY. */
+esp_err_t io_cmds_init(void);
 haltz_err_t io_led(uint8_t mode, uint8_t r, uint8_t g, uint8_t b, uint16_t period_ms,
                    uint8_t count);
 haltz_err_t io_tone(uint8_t voice, uint16_t hz, uint16_t ms);

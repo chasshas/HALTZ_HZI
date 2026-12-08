@@ -80,6 +80,10 @@ void con_term_set_window(con_term_t *t, uint8_t top, uint8_t height);
 
 void con_term_set_color(con_term_t *t, uint8_t fg, uint8_t bg);
 
+/* Move the cursor to (col, row inside the window: 0 = the window's top row), clamped to the
+ * window. Ends the pending run (sends it); the new cursor goes out with the next flush. */
+void con_term_locate(con_term_t *t, uint8_t col, uint8_t row);
+
 /* Blank the window in the current colours, cursor to its top left. */
 void con_term_clear(con_term_t *t);
 

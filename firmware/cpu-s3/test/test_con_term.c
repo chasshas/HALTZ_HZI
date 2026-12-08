@@ -299,6 +299,21 @@ static void test_random_streams(void) {
     printf("  400 random streams in 4 windows, %d wrong\n", bad);
 }
 
+static void test_locate(void) {
+    setup(2, 10);
+    feed("abc");
+    con_term_locate(&g_term, 5, 3);
+    feed("XY");
+    CHECK(strcmp(row_text(&g_state, 2), "abc") == 0);
+    CHECK(strcmp(row_text(&g_state, 5), "     XY") == 0);
+    CHECK(cursor_matches(&g_state, &g_term) && g_term.col == 7 && g_term.row == 5);
+    con_term_locate(&g_term, 200, 200); /* clamped to the window's last cell */
+    CHECK(g_term.col == CON_COLS - 1 && g_term.row == 11);
+    feed("Z\nW");                       /* the last row: the window scrolls */
+    CHECK(g_state.text_ch[10][CON_COLS - 1] == 'Z' && g_state.text_ch[11][0] == 'W');
+    CHECK(window_matches(&g_state, &g_term) && g_screen.bad == 0);
+}
+
 int main(void) {
     struct {
         const char *name;
@@ -311,6 +326,7 @@ int main(void) {
         {"redraw after GPU_INIT", test_redraw},
         {"window shrinks under the cursor", test_shrink_window},
         {"random streams match the screen", test_random_streams},
+        {"cursor moved with con_term_locate", test_locate},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         int before = g_fails;

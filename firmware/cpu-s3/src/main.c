@@ -44,6 +44,7 @@
 #include "console.h"
 #include "gpu.h"
 #include "io.h"
+#include "vm_task.h"
 #include "haltz/board_ids.h"
 #include "haltz/msgs.h"
 #include "haltz/packet.h"
@@ -336,6 +337,10 @@ void app_main(void) {
     if (err != ESP_OK) {
         printf("io: driver did not start: %s\n", esp_err_to_name(err));
     }
+    err = vm_start(); /* VM task on core 1; programs start from the bring-up screen */
+    if (err != ESP_OK) {
+        printf("vm: did not start: %s\n", esp_err_to_name(err));
+    }
     err = con_start(0, HALTZ_GPU_TEXT_ROWS);
     if (err != ESP_OK) {
         printf("console: task did not start: %s\n", esp_err_to_name(err));
@@ -351,7 +356,6 @@ void app_main(void) {
            (hello_ok && xip_ok) ? "ALL OK" : "FAILURES",
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-    (void)PIN_HALT_BUTTON; /* not used yet */
 
     if (xTaskCreatePinnedToCore(console_task, "console", 8192, NULL, 5, NULL, 0) != pdPASS) {
         printf("cannot start the console task\n");

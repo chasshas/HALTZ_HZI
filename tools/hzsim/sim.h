@@ -1,0 +1,54 @@
+/*
+ * hzsim: what the simulator's parts share.
+ *
+ * Threads: the main thread (window, keyboard, mouse, the panel at 60 Hz, the launcher), the
+ * VM task (firmware/cpu-s3/src/vm_task.c, unchanged) and SDL's audio thread. The simulated
+ * GPU (sim_gpu.c) and I/O board (sim_io.c) each keep their state under their own lock.
+ */
+#ifndef HZSIM_SIM_H
+#define HZSIM_SIM_H
+
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "haltz/gpu.h"
+#include "haltz/io_msgs.h"
+
+/* ---- clock (shim.c) ---------------------------------------------------------------------- */
+
+void sim_clock_init(void);
+uint32_t sim_ms(void);
+void sim_sleep_us(int64_t us);
+/* pthread_cond_timedwait for ms milliseconds; false on timeout. */
+bool sim_cond_wait_ms(pthread_cond_t *c, pthread_mutex_t *m, uint32_t ms);
+
+/* ---- GPU (sim_gpu.c): implements firmware/cpu-s3/src/gpu.h's gpu_cmd, gpu_present, ... --- */
+
+void sim_gpu_init(void);
+/* The panel: called by the main thread once per display frame. If the picture changed since
+ * the last call (a PRESENT, or the cursor blinked), renders it into fb (RGB565, 320 x 240) and
+ * returns true. Marks every PRESENT so far as shown (what gpu_vsync waits for). */
+bool sim_gpu_frame(uint16_t *fb, uint8_t *backlight);
+uint32_t sim_gpu_presents(void);
+
+/* ---- I/O board (sim_io.c): implements io.h's io_cmd and io_get_input ------------------- */
+
+void sim_io_init(void);
+void sim_io_set_keys(const haltz_io_keys_t *keys);
+void sim_io_set_stick(int16_t x, int16_t y, uint8_t buttons);
+void sim_io_set_knob(uint8_t value);
+/* The LED colour now (before gamma, like ledfx_eval). */
+void sim_io_led(uint8_t rgb[3]);
+/* Frequency each voice plays now (0 = silent or volume 0). */
+void sim_io_voices(uint16_t hz[2]);
+/* Sound: n mono samples at rate Hz, moving the sequencer forward by the same time. */
+void sim_io_audio(int16_t *out, int n, int rate);
+/* Without an audio device: move the sequencer forward to now. */
+void sim_io_tick(void);
+
+/* ---- BOOT button (hzsim.c) --------------------------------------------------------------- */
+
+extern volatile bool sim_boot_pressed;
+
+#endif /* HZSIM_SIM_H */
