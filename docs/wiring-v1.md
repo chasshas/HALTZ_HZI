@@ -84,6 +84,9 @@ Seven wires move, all at the Pico #1 end. The S3 end, BUSY, FRAME, RESET and the
 | TFT RES / RST | GP15, pin 20 | GP26, pin 31 |
 Then flash the default build (wiring 2) and check: TFT boot screen, link up, S3 stress test at 10 MHz. GP12-GP19 are then free for the HDMI cable.
 
+## Stage 7: HDMI cable -> Pico 2 W #1 (wiring 2 only)
+A cut HDMI cable with 270 ohm resistors on GP12-GP19: the pin table, the +5 V and ground connections and the build tips are in gpu-hdmi-3d-v1.md section 2. Test it with the HDMI test firmware (`haltz_gpu_hdmi_test.uf2`).
+
 ## Stage 4: ESP32-S3 <-> ESP32 DevKit V1 I/O board (S3 UART1, ESP32 UART2)
 | S3 | ESP32 |
 |---|---|

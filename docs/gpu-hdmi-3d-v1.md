@@ -1,6 +1,7 @@
 # HALTZ GPU: HDMI output and 3D layer v1 (proposal)
 
-Status: draft, rev 2, 2026-12-08. Step 1 of section 9 is written (pins and clock, not yet run on the board); the rest is not built yet.
+Status: draft, rev 3, 2026-12-08. Steps 1-6 of section 9 are written and pass every PC test, 3D included (hzsim runs CUBE3D); nothing has run on the boards yet. Section 10 lists where each part lives.
+Rev 3: the 3D layer (messages, state, compositor slot, rasteriser), the S3 and VM side, the HDMI scanout and test firmware, frame buffers with the TFT mirror, and the GPU's 3D demo. The mesh pool became two fixed pools of 2,048 vertices and 2,048 triangles (also the per-frame limits).
 Rev 2: bring-up step 1 firmware: CMake options `HALTZ_GPU_WIRING` (2 default, 1 original) and `HALTZ_GPU_SYS_MHZ` (252 default, 150); flash clock limit; clock report in the banner. Goes with gpu-protocol-v1.md (rev 3) and wiring-v1.md (rev 6), and changes both once it is accepted.
 Decided 2026-12-08: the Pico GPU gets an HDMI output (DVI signalling from the RP2350's HSTX block, cable made from a cut HDMI cable and resistors), and a 3D layer is designed together with it, because both need the same change: a frame buffer on the GPU.
 This reverses architecture-v1's "no HDMI". The TFT stays and mirrors the picture.
@@ -212,9 +213,13 @@ Tests (`firmware/gpu-pico/test`, PC):
    Written 2026-12-08 as a separate firmware instead of a console key, not yet run on the board: `src/hdmi.c` (the real scanout, reused in step 3) and `src/hdmi_test.c`, target `haltz_gpu_hdmi_test` (built with wiring 2 and 252 MHz; flash `build/haltz_gpu_hdmi_test.uf2`). Pictures (`p`): colour bars with grey ramp, border and grid; all 256 palette colours; full red, green, blue, white; 1-pixel checks. `a` animates (frame swaps at 60 Hz), `d` / `f` change the pins' drive strength and slew, `s` prints frames, fps, the longest interrupt and how often the HSTX FIFO ran dry.
    Scanout as built: horizontal doubling comes from the line buffer, not from a repeat setting: each word holds the RGB565 pixel in both halves and HSTX shifts 16 bits twice per word (2 line buffers of 320 words, 2.5 KB, plus a 1 KB palette of doubled pixels). The DMA interrupt (DMA_IRQ_1, highest priority) queues each line's command list and pixels on two chained channels and turns the next picture row into its line buffer while the current row's second line is queued. Lane mapping: D0 blue (with the syncs), D1 green, D2 red. If the screen stays black: check +5 V on pin 18 and the clock pair first; wrong colours: swapped data pairs (fix the order in `board_pins.h`); sparkles: wire length, resistors, grounds.
 3. **Frame buffers.** The whole 2D picture on HDMI, TFT as mirror. The `d` demo, the S3's `g` demo and the stress test at 60 fps. FRAME pulses at 60 Hz.
+   Written (`screen_hdmi.c`, CMake option `HALTZ_GPU_HDMI`, on by default with wiring 2 and 252 MHz): core 1 draws each job's rectangles and the previous job's into the back buffer with `gpu_render_rect_idx`, `hdmi_show` + `hdmi_wait_vblank`, then FRAME. Between jobs it copies changed 8-pixel cell rows of the front buffer to the TFT (`m` turns the mirror off). The scanout interrupt runs on core 0. RAM of the HDMI build with 3D: 456 KB of .bss (TFT-only build: 313 KB).
 4. **3D on the GPU alone.** A console key `3` runs a GPU-only 3D demo; it prints prepare and fill times and triangles per frame (checks the estimates of section 4).
+   Written (`gpu_scene3d.c`): 16 spinning cubes, 4 smooth balls, a textured floor, a bitmap sky and a text line; 1,152 triangles, about 600 drawn after culling. `s` prints the job time (composing included) and the triangles drawn and dropped. On the PC it renders as designed.
 5. **3D from the S3.** Messages, shadow and replay, the bring-up demo key.
+   Written: `gpu3d_*()` in `gpu.h` / `gpu_cmds.c`; `gpu_state_check()` against the shadow before sending; the replay rebuilds meshes in allocation order (300 random 3D pictures reproduced; at most 45.5 KB of replay). No bring-up key yet: the VM program covers it.
 6. **3D from the VM.** System calls, `gen_mesh.py`, an example program in `tools/vm-examples`.
+   Written: G3D_* system calls and SINCOS (vm-v1 rev 3), `tools/gen_mesh.py`, `tools/vm-examples/cube3d.s` (built-in program 4). Runs in hzsim.
 
 ## Open questions
 1. clk_peri at 252 MHz for SPI and UART, and 252 MHz at 1.15 V: checked at bring-up step 1.
@@ -223,3 +228,17 @@ Tests (`firmware/gpu-pico/test`, PC):
 4. Fog or depth cueing (far triangles fade into the backdrop colour): cheap with palette ramps. Later, if wanted.
 5. Is 640 x 480 accepted by the monitor or TV that will be used? Almost all accept it; a few TVs don't. Test at bring-up step 2.
 6. Second drawing core (section 4, "later"): only if the measured times need it.
+
+## 10. Where the parts are (2026-12-08)
+| Part | Files | Branch |
+|---|---|---|
+| Contract: IDs, structs, state layout, `gpu_3d.h` | `msg_ids.def`, `gpu.h`, `gpu_msgs.h`, `gpu_state.h`, `gpu_3d.h` | main (48ebda3) |
+| Message pack/unpack, 3D state, `gpu_state_check` | `gpu_msgs.c`, `gpu_state.c`, `test_state3d.c` | claude/3d-protocol-state-2e272b |
+| Compositor in palette indices, 3D slot | `gpu_render.c/.h`, `test_render.c`, `render_reference.c/.h` | claude/3d-compositor-0a7cd5 |
+| Rasteriser | `gpu_3d.c`, `test_3d.c` | claude/3d-rasterizer-871741 |
+| S3 driver, replay, VM calls, gen_mesh, CUBE3D | `cpu-s3/src/gpu*.c`, `vm_sys.c`, `vm.c`, `gen_mesh.py`, `cube3d.s` | 3d-s3-vm |
+| HDMI scanout, test firmware, frame buffers + mirror, 3D demo | `hdmi.c`, `hdmi_test.c`, `screen_hdmi.c`, `gpu_scene3d.c`, `main.c`, `CMakeLists.txt` | hdmi-test, hdmi-fb (on top of hdmi-test) |
+
+The branches touch different files and merge without conflicts; the S3/VM and HDMI branches need the protocol and compositor branches to build.
+
+Rasteriser as built (gpu_3d.c): prepare once per (state, gen) in float (object matrix yaw x pitch x roll, bounding-sphere cull, camera-space back-face cull, near-plane and guard-band clipping into fans with their own u, v and light, 8-byte records sorted by top row with a counting sort); draw per rectangle with an exact integer edge walk on 1/16-pixel vertices and the top-left rule, attributes from float plane equations stepped in fixed point, 16-bit near/z depth, so any split of the screen into rectangles gives the same pixels. Against a double-precision ray-casting reference on 80 random scenes, 0.043 % of pixels differ, all on edges, intersections or depth ties.

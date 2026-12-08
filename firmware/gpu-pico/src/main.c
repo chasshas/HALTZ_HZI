@@ -10,6 +10,10 @@
  *   USB port, and UART0 for a debug probe).
  * Core 1: owns the panel. Draws each job's rectangles in strips of up to 320 x 16 pixels,
  *   rendering one strip while DMA sends the previous one, then pulses FRAME for a PRESENT.
+ *   Built for HDMI (HALTZ_GPU_HDMI, docs/gpu-hdmi-3d-v1.md): core 1 draws into the back
+ *   frame buffer instead, the buffers swap at the next vertical blank (screen_hdmi.c), and
+ *   between jobs core 1 copies changed strips to the TFT. The HDMI scanout interrupt
+ *   (hdmi.c) runs on core 0.
  *
  * The picture state, renderer and scenes are portable (gpu_state.c, gpu_render.c,
  * gpu_scenes.c) and have PC tests in firmware/gpu-pico/test.
@@ -38,6 +42,10 @@
 #include "haltz/proto.h"
 #include "link.h"
 #include "tft.h"
+#if HALTZ_GPU_HDMI
+#include "hdmi.h"
+#include "screen_hdmi.h"
+#endif
 
 #if defined(__has_include)
 #if __has_include("haltz_git_hash.h")
@@ -70,8 +78,41 @@ static volatile uint32_t g_job_render_us; /* core 1: time spent composing in the
 
 /* ---- core 1: renderer -------------------------------------------------------------------- */
 
-static uint16_t g_strip[2][STRIP_PIXELS];
 static uint32_t g_core1_stack[1024]; /* 4 KB */
+
+#if HALTZ_GPU_HDMI
+
+static bool g_hdmi_ok;
+
+static void core1_main(void) {
+    tft_init();
+    __dmb();
+    multicore_fifo_push_blocking(0); /* "panel ready" = end of JOB_TFT_INIT */
+    for (;;) {
+        if (!multicore_fifo_rvalid()) {
+            /* No job: the TFT mirror's turn. Nothing to send either: sleep until core 0
+             * pushes a job (the push wakes this core). */
+            if (!screen_hdmi_mirror_step()) {
+                __wfe();
+            }
+            continue;
+        }
+        (void)multicore_fifo_pop_blocking();
+        __dmb();
+        uint32_t t0 = time_us_32();
+        g_job_render_us = screen_hdmi_job(&g_state, g_job.rects, g_job.count, g_job.blink_on);
+        if (g_job.pulse_frame) {
+            link_frame_pulse();
+        }
+        uint32_t us = time_us_32() - t0;
+        __dmb();
+        multicore_fifo_push_blocking(us);
+    }
+}
+
+#else /* TFT only */
+
+static uint16_t g_strip[2][STRIP_PIXELS];
 
 static void run_job(const render_job_t *job) {
     int k = 0;
@@ -112,6 +153,8 @@ static void core1_main(void) {
     }
 }
 
+#endif /* HALTZ_GPU_HDMI */
+
 /* ---- core 0: state ----------------------------------------------------------------------- */
 
 static haltz_decoder_t g_dec;
@@ -133,6 +176,8 @@ static bool g_cpu_seen;
 static bool g_tft_ready;
 
 static bool g_demo;
+static void (*g_demo_step)(gpu_state_t *s, uint32_t frame) = gpu_scene_demo_step;
+static uint32_t g_demo_ms = DEMO_FRAME_MS;
 static uint32_t g_demo_frame;
 static absolute_time_t g_demo_next;
 static uint32_t g_demo_drawn;    /* demo frames on the panel */
@@ -389,7 +434,11 @@ static void process_link(void) {
 
 /* ---- console (USB and UART0) ------------------------------------------------------------- */
 
-#define KEYS_HELP "keys: d = demo, s = stats, v = version\n"
+#if HALTZ_GPU_HDMI
+#define KEYS_HELP "keys: d = demo, 3 = 3D demo, s = stats, v = version, m = TFT mirror on/off\n"
+#else
+#define KEYS_HELP "keys: d = demo, 3 = 3D demo, s = stats, v = version\n"
+#endif
 
 static void print_banner(void) {
     printf("\n==========================================\n");
@@ -405,6 +454,11 @@ static void print_banner(void) {
         printf("tft: starting\n");
     }
     printf("cpu: %s\n", g_cpu_seen ? "connected (HELLO received)" : "waiting for HELLO");
+#if HALTZ_GPU_HDMI
+    printf("hdmi: %s, TFT mirror %s\n",
+           g_hdmi_ok ? "640 x 480 at 60 Hz" : "NOT running (clk_sys must be 252 MHz)",
+           screen_hdmi_mirror_enabled() ? "on" : "off");
+#endif
     printf(KEYS_HELP);
 }
 
@@ -412,8 +466,24 @@ static void print_stats(void) {
     printf("draw: last %d rect(s), %lu px in %lu us (composing %lu us); slowest %lu us\n",
            g_draw_rects, (unsigned long)g_draw_px, (unsigned long)g_draw_us,
            (unsigned long)g_draw_render_us, (unsigned long)g_draw_max_us);
+#if HALTZ_GPU_HDMI
+    if (g_hdmi_ok) {
+        hdmi_stats_t h;
+        hdmi_get_stats(&h);
+        printf("hdmi: %lu frames, %lu swaps, longest interrupt %lu us, FIFO found empty %lu "
+               "times\n",
+               (unsigned long)h.frames, (unsigned long)h.swaps, (unsigned long)h.irq_max_us,
+               (unsigned long)h.fifo_empty);
+    }
+#endif
     if (g_blink_us) {
         printf("draw: cursor cell alone %lu us\n", (unsigned long)g_blink_us);
+    }
+    if (g_state.layers & HALTZ_GPU_LAYER_3D) {
+        uint16_t tris, drops;
+        gpu_3d_stats(&tris, &drops);
+        printf("3d: %u triangles drawn in the last frame, %u dropped over the limit so far\n",
+               (unsigned)tris, (unsigned)drops);
     }
     if (g_demo) {
         uint32_t ms = now_ms() - g_demo_start_ms;
@@ -446,13 +516,22 @@ static void console(void) {
         stop_demo("key");
         return;
     }
-    if (c == 'd') {
+    if (c == 'd' || c == '3') {
         if (g_cpu_seen) {
             printf("demo: not while the CPU drives the screen (reset the GPU first)\n");
             return;
         }
-        printf("demo: running; s = stats, any other key stops it\n");
-        gpu_scene_demo_init(&g_state);
+        printf("demo: %s running; s = stats, any other key stops it\n",
+               c == '3' ? "3D" : "layers");
+        if (c == '3') {
+            gpu_scene_3d_init(&g_state);
+            g_demo_step = gpu_scene_3d_step;
+            g_demo_ms = 16; /* as fast as the screen allows: the stats show the real rate */
+        } else {
+            gpu_scene_demo_init(&g_state);
+            g_demo_step = gpu_scene_demo_step;
+            g_demo_ms = DEMO_FRAME_MS;
+        }
         g_demo = true;
         g_demo_frame = 0;
         g_demo_drawn = 0;
@@ -462,6 +541,11 @@ static void console(void) {
         print_stats();
     } else if (c == 'v') {
         print_banner();
+#if HALTZ_GPU_HDMI
+    } else if (c == 'm') {
+        screen_hdmi_mirror_enable(!screen_hdmi_mirror_enabled());
+        printf("tft: mirror %s\n", screen_hdmi_mirror_enabled() ? "on" : "off");
+#endif
     } else if (c != '\r' && c != '\n') {
         printf(KEYS_HELP);
     }
@@ -475,6 +559,9 @@ int main(void) {
     print_banner(); /* reaches UART0 now; USB terminals get it when they connect */
 
     gpu_scene_boot(&g_state, HALTZ_PROTO_VERSION, HALTZ_GIT_HASH);
+#if HALTZ_GPU_HDMI
+    g_hdmi_ok = screen_hdmi_start(&g_state); /* before core 1 draws; its interrupt: core 0 */
+#endif
     multicore_launch_core1_with_stack(core1_main, g_core1_stack, sizeof(g_core1_stack));
 
     haltz_decoder_init(&g_dec);
@@ -492,8 +579,8 @@ int main(void) {
             process_link();
         }
         if (!g_job_busy && g_demo && time_reached(g_demo_next)) {
-            g_demo_next = make_timeout_time_ms(DEMO_FRAME_MS);
-            gpu_scene_demo_step(&g_state, ++g_demo_frame);
+            g_demo_next = make_timeout_time_ms(g_demo_ms);
+            g_demo_step(&g_state, ++g_demo_frame);
             submit_job(JOB_REFRESH, false);
         }
         if (!g_job_busy && !g_demo && gpu_state_is_dirty(&g_state) && !g_cpu_seen) {
