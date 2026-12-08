@@ -24,6 +24,7 @@ haltz_err_t cart_slot_read(cart_t *out);
 haltz_err_t cart_slot_save_read(const mifare_card_t *card, unsigned offset, uint8_t *buf, size_t n);
 haltz_err_t cart_slot_save_write(const mifare_card_t *card, unsigned offset, const uint8_t *buf,
                                  size_t n);
+haltz_err_t cart_slot_present(const mifare_card_t *card);
 haltz_err_t cart_slot_burn(const uint8_t *image, size_t len, mifare_card_t *card);
 
 #endif /* HALTZ_CPU_CART_SLOT_H */

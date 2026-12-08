@@ -413,6 +413,9 @@ static void vm_program_start(size_t index) {
 /* ---- cartridge slot (cart_slot.c) -------------------------------------------------------- */
 
 static cart_t s_cart;               /* the card read last; a program from it runs from here */
+static bool s_card_program;         /* the running program came from s_cart's card */
+static int64_t s_card_next_check;
+static int s_card_misses;
 static int64_t s_burn_armed_until;  /* 'w' pressed once: a second press before this writes */
 
 static const char *cart_err_name(haltz_err_t err) {
@@ -478,7 +481,29 @@ static bool cart_read_and_run(void) {
         screen_give_back();
         return false;
     }
+    s_card_program = true;
+    s_card_misses = 0;
+    s_card_next_check = esp_timer_get_time() + 500000;
     return true;
+}
+
+/* While a program from a card runs: pulling the card halts it (architecture-v1
+ * "Cartridges"), like the BOOT button. Two misses in a row, 250 ms apart, so one lost answer
+ * doesn't stop a game. The monitor decides what's next. */
+static void cart_watch(void) {
+    int64_t now = esp_timer_get_time();
+    if (!s_card_program || now < s_card_next_check) {
+        return;
+    }
+    s_card_next_check = now + 250000;
+    haltz_err_t err = cart_slot_present(&s_cart.card);
+    s_card_misses = err == HALTZ_OK ? 0 : s_card_misses + 1;
+    if (s_card_misses == 2) { /* continuing from the monitor without the card halts again */
+        printf("cart: card %s: halting the program\n",
+               err == HALTZ_ERR_BAD_VALUE ? "swapped" : "pulled");
+        vm_halt();
+        s_card_misses = 0;
+    }
 }
 
 /* 'w' twice: write the built-in HELLO program to the card in the slot (the burner, for
@@ -568,9 +593,15 @@ void gpu_bringup_run(void) {
             screen_give_back(); /* the program ended */
         }
         vm_was_active = vm_on;
+        if (!vm_on) {
+            s_card_program = false;
+        }
         if (vm_on) {
             if (c != EOF) {
                 vm_console_key(c); /* h c n x d: the monitor */
+            }
+            if (vm_get_state() == VM_RUNNING) {
+                cart_watch();
             }
             io_bringup_poll(false); /* keys and the stick go to the program */
             vTaskDelay(pdMS_TO_TICKS(10));

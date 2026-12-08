@@ -59,6 +59,10 @@ haltz_err_t cart_save_write(const mifare_link_t *link, const uint8_t key[MIFARE_
                             const mifare_card_t *expect, unsigned offset, const uint8_t *buf,
                             size_t n);
 
+/* Is expect (or, with NULL, any card) in the slot? One short conversation: SELECT, compare,
+ * HALT. HALTZ_OK: there; BUSY: no card; BAD_VALUE: another card. */
+haltz_err_t cart_present(const mifare_link_t *link, const mifare_card_t *expect);
+
 /*
  * Burner: write image (header + body, an intact image whose body fits a card) to the card in
  * the slot, then read every written block back. *card (if not NULL) gets the card's UID.

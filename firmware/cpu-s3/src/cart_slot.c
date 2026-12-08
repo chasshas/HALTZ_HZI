@@ -55,6 +55,10 @@ haltz_err_t cart_slot_save_write(const mifare_card_t *card, unsigned offset, con
     SLOT_CALL(cart_save_write(rc522_link(), cart_default_key, card, offset, buf, n));
 }
 
+haltz_err_t cart_slot_present(const mifare_card_t *card) {
+    SLOT_CALL(cart_present(rc522_link(), card));
+}
+
 haltz_err_t cart_slot_burn(const uint8_t *image, size_t len, mifare_card_t *card) {
     SLOT_CALL(cart_write_image(rc522_link(), cart_default_key, image, len, card));
 }

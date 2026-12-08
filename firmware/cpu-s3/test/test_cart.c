@@ -394,6 +394,21 @@ static void test_save_area(void) {
     CHECK(cart_save_write(&g_link, cart_default_key, &other, 0, buf, 4) == HALTZ_ERR_BAD_VALUE);
 }
 
+static void test_presence(void) {
+    card_init(&g_card, k_uid7, 7);
+    mifare_card_t m;
+    CHECK(mifare_select(&g_link, &m) == HALTZ_OK);
+    mifare_halt(&g_link);
+    CHECK(cart_present(&g_link, &m) == HALTZ_OK);
+    CHECK(g_card.state == ST_HALT); /* left quiet again */
+    CHECK(cart_present(&g_link, NULL) == HALTZ_OK);
+    mifare_card_t other = m;
+    other.uid[6] ^= 0x80;
+    CHECK(cart_present(&g_link, &other) == HALTZ_ERR_BAD_VALUE);
+    g_card.present = false;
+    CHECK(cart_present(&g_link, &m) == HALTZ_ERR_BUSY);
+}
+
 static void test_faults(void) {
     /* Lost and damaged answers: the retries get through (or the call fails cleanly; it must
      * never return OK with wrong data). */
@@ -430,6 +445,7 @@ int main(void) {
         {"burn and read images of every size, nothing else touched", test_burn_and_read},
         {"empty, damaged, other-key and missing cards", test_bad_cards},
         {"save area against a model", test_save_area},
+        {"presence: same card, another card, no card", test_presence},
         {"lost and damaged answers", test_faults},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {

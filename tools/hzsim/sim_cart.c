@@ -38,6 +38,11 @@ haltz_err_t cart_slot_save_write(const mifare_card_t *card, unsigned offset, con
     return HALTZ_ERR_BUSY;
 }
 
+haltz_err_t cart_slot_present(const mifare_card_t *card) {
+    (void)card;
+    return HALTZ_ERR_BUSY;
+}
+
 haltz_err_t cart_slot_burn(const uint8_t *image, size_t len, mifare_card_t *card) {
     (void)image;
     (void)len;

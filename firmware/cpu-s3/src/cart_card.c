@@ -221,6 +221,15 @@ haltz_err_t cart_save_write(const mifare_link_t *link, const uint8_t key[MIFARE_
     return end(&s, err);
 }
 
+haltz_err_t cart_present(const mifare_link_t *link, const mifare_card_t *expect) {
+    if (link == NULL) {
+        return HALTZ_ERR_ARG;
+    }
+    sess_t s;
+    haltz_err_t err = begin(&s, link, cart_default_key, expect);
+    return err == HALTZ_OK ? end(&s, HALTZ_OK) : err;
+}
+
 haltz_err_t cart_write_image(const mifare_link_t *link, const uint8_t key[MIFARE_KEY_LEN],
                              const uint8_t *image, size_t len, mifare_card_t *card) {
     if (link == NULL || key == NULL || image == NULL) {
