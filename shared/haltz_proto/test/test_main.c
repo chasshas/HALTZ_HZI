@@ -83,7 +83,7 @@ static void test_crc8_vector(void) {
 }
 
 static void test_msg_tables(void) {
-    CHECK(HALTZ_MSG_COUNT == 37);
+    CHECK(HALTZ_MSG_COUNT == 46);
     CHECK(HALTZ_MSG_HELLO == 0x01 && HALTZ_MSG_ACK == 0x02 && HALTZ_MSG_NAK == 0x03);
     CHECK(HALTZ_MSG_HELLO_LEN == 7 && HALTZ_MSG_ACK_LEN == 1 && HALTZ_MSG_NAK_LEN == 2);
     CHECK(HALTZ_MSG_HELLO_MIN_LEN == 7 && HALTZ_MSG_HELLO_MAX_LEN == 7);
@@ -126,7 +126,7 @@ static void test_gpu_msg_table(void) {
     /* Fixed sizes from the summary table. */
     CHECK(HALTZ_MSG_GPU_INIT_LEN == 0 && HALTZ_MSG_GPU_PRESENT_LEN == 2);
     CHECK(HALTZ_MSG_GPU_SPRITE_SET_LEN == 7 && HALTZ_MSG_GPU_BMP_COPY_LEN == 12);
-    CHECK(HALTZ_MSG_GPU_STATUS_LEN == 18);
+    CHECK(HALTZ_MSG_GPU_STATUS_LEN == 22);
 
     /* Range checks. */
     CHECK(haltz_msg_check(HALTZ_MSG_GPU_TEXT_PUT, 4) == HALTZ_ERR_BAD_LEN);
@@ -467,9 +467,12 @@ static void test_gpu_wire_layout(void) {
     st.cmd_errors = 0x0B0A;
     st.rx_overruns = 0x0D0C;
     st.uptime_ms = 0x11100F0Eu;
+    st.tris = 0x1312;
+    st.tri_drops = 0x1514;
     CHECK(haltz_gpu_status_pack(&st, buf, sizeof(buf), &n) == HALTZ_OK);
-    const uint8_t want_status[] = {0x02, 0x01, 0x04, 0x03, 0x06, 0x05, 0x07, 0x01, 0x08,
-                                   0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11};
+    const uint8_t want_status[] = {0x02, 0x01, 0x04, 0x03, 0x06, 0x05, 0x07, 0x01,
+                                   0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F,
+                                   0x10, 0x11, 0x12, 0x13, 0x14, 0x15};
     CHECK(n == HALTZ_MSG_GPU_STATUS_LEN && memcmp(buf, want_status, n) == 0);
     haltz_gpu_status_t st2;
     memset(&st2, 0, sizeof(st2));
@@ -690,7 +693,7 @@ static void test_gpu_bad_value(void) {
     size_t n = 0;
 
     /* unpack side: raw payloads that break one rule each */
-    const uint8_t layers[] = {0x10};
+    const uint8_t layers[] = {0x20}; /* bit 4 is the 3D layer; bit 5 is reserved */
     CHECK(haltz_gpu_cmd_unpack(&cmd, HALTZ_MSG_GPU_LAYERS, layers, 1) == HALTZ_ERR_BAD_VALUE);
     const uint8_t palette[] = {255, 0, 0, 0, 0}; /* 2 colours from 255: past the end */
     CHECK(haltz_gpu_cmd_unpack(&cmd, HALTZ_MSG_GPU_PALETTE, palette, 5) == HALTZ_ERR_BAD_VALUE);
@@ -814,7 +817,7 @@ static void test_gpu_tables(void) {
 /* ---- I/O link (docs/io-protocol-v1.md) --------------------------------------------------- */
 
 static void test_io_msg_table(void) {
-    CHECK(HALTZ_PROTO_VERSION == 3);
+    CHECK(HALTZ_PROTO_VERSION == 4);
     /* I/O board -> S3 in 0x40-0x4F, S3 -> I/O board in 0x50-0x6F. */
     const uint8_t up[] = {HALTZ_MSG_IO_KEYS, HALTZ_MSG_IO_STICK, HALTZ_MSG_IO_KNOB,
                           HALTZ_MSG_IO_DEVICE, HALTZ_MSG_IO_STATUS};

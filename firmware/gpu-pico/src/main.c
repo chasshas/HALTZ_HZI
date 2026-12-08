@@ -27,6 +27,7 @@
 
 #include "board_pins.h"
 #include "clock_setup.h"
+#include "gpu_3d.h"
 #include "gpu_render.h"
 #include "gpu_scenes.h"
 #include "gpu_state.h"
@@ -265,6 +266,7 @@ static void send_status(void) {
         .rx_overruns = (uint16_t)link_rx_overruns(),
         .uptime_ms = now_ms(),
     };
+    gpu_3d_stats(&st.tris, &st.tri_drops);
     uint8_t p[HALTZ_MSG_GPU_STATUS_LEN];
     haltz_gpu_status_pack(&st, p, sizeof(p), NULL);
     link_send(HALTZ_MSG_GPU_STATUS, p, sizeof(p));

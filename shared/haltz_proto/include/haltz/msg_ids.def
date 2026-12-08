@@ -43,8 +43,19 @@ X(GPU_BMP_FILL, 0x31, 9, 9)
 X(GPU_BMP_LINE, 0x32, 9, 9)
 X(GPU_BMP_COPY, 0x33, 12, 12)
 
+// ---- GPU link, S3 -> GPU: 3D layer (docs/gpu-hdmi-3d-v1.md section 6) ----
+X(GPU_3D_RESET, 0x34, 0, 0)
+X(GPU_3D_VIEWPORT, 0x35, 8, 8)
+X(GPU_3D_CAMERA, 0x36, 17, 17)
+X(GPU_3D_LIGHT, 0x37, 6, 6)
+X(GPU_3D_MATERIAL, 0x38, 6, 6)
+X(GPU_3D_MESH, 0x39, 5, 5)
+X(GPU_3D_VERTS, 0x3A, 12, 246)
+X(GPU_3D_TRIS, 0x3B, 16, 250)
+X(GPU_3D_OBJECT, 0x3C, 17, 17)
+
 // ---- GPU link, GPU -> S3 ----
-X(GPU_STATUS, 0x3F, 18, 18)
+X(GPU_STATUS, 0x3F, 22, 22)
 
 // ---- I/O link, I/O board -> S3: input (whole states, repeated) and health ----
 X(IO_KEYS, 0x40, 1, 11)

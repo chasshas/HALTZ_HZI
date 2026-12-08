@@ -59,6 +59,7 @@ add_executable(haltz_gpu
     src/tft.c
     src/gpu_state.c
     src/gpu_render.c
+    src/gpu_3d.c
     src/gpu_scenes.c)
 target_compile_options(haltz_gpu PRIVATE -Wall -Wextra)
 target_compile_definitions(haltz_gpu PRIVATE

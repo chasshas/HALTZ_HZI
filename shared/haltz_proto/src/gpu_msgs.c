@@ -724,6 +724,8 @@ haltz_err_t haltz_gpu_status_pack(const haltz_gpu_status_t *msg, uint8_t *buf, s
     put_u16le(buf, &pos, msg->cmd_errors);
     put_u16le(buf, &pos, msg->rx_overruns);
     put_u32le(buf, &pos, msg->uptime_ms);
+    put_u16le(buf, &pos, msg->tris);
+    put_u16le(buf, &pos, msg->tri_drops);
     return pack_done(out_len, pos);
 }
 
@@ -742,6 +744,8 @@ haltz_err_t haltz_gpu_status_unpack(haltz_gpu_status_t *msg, const uint8_t *buf,
     msg->cmd_errors = get_u16le(buf, &pos);
     msg->rx_overruns = get_u16le(buf, &pos);
     msg->uptime_ms = get_u32le(buf, &pos);
+    msg->tris = get_u16le(buf, &pos);
+    msg->tri_drops = get_u16le(buf, &pos);
     return HALTZ_OK;
 }
 

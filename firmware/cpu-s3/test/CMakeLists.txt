@@ -25,7 +25,8 @@ add_executable(cpu_demo_tests
     test_demo.c
     ../src/demo_scene.c
     ../../gpu-pico/src/gpu_state.c
-    ../../gpu-pico/src/gpu_render.c)
+    ../../gpu-pico/src/gpu_render.c
+    ../../gpu-pico/src/gpu_3d.c)
 
 add_executable(cpu_io_tests
     test_io_keys.c

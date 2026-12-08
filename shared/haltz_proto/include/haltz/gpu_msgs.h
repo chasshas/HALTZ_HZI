@@ -36,6 +36,8 @@ extern "C" {
 #define HALTZ_GPU_FONT_LOAD_MAX  31  /* glyphs per GPU_FONT_LOAD */
 #define HALTZ_GPU_TILE_PUT_MAX   126 /* map entries per GPU_TILE_PUT */
 #define HALTZ_GPU_BMP_PIXELS_MAX 251 /* pixels per GPU_BMP_PIXELS */
+#define HALTZ_GPU_3D_VERTS_MAX   27  /* vertices per GPU_3D_VERTS (9 bytes each) */
+#define HALTZ_GPU_3D_TRIS_MAX    19  /* triangles per GPU_3D_TRIS (13 bytes each) */
 
 /* ---- control ----------------------------------------------------------------------------- */
 
@@ -142,6 +144,75 @@ typedef struct {
     int16_t dx, dy;        /* destination top-left */
 } haltz_gpu_bmp_copy_t;
 
+/* ---- 3D layer (docs/gpu-hdmi-3d-v1.md sections 5 and 6) --------------------------------- */
+/* GPU_3D_RESET has no payload and no struct, like GPU_INIT.
+ * Angles: u16, 65536 = one turn. Positions: i16 world units. Value rules: section 6. */
+
+typedef struct {
+    uint16_t x, y, w, h; /* on screen; w, h >= HALTZ_GPU_3D_VIEWPORT_MIN */
+} haltz_gpu_3d_viewport_t;
+
+typedef struct {
+    int16_t x, y, z;
+    uint16_t yaw, pitch, roll;
+    uint8_t fov;        /* degrees, horizontal, HALTZ_GPU_3D_FOV_MIN..MAX */
+    uint16_t near, far; /* 1 <= near < far */
+} haltz_gpu_3d_camera_t;
+
+typedef struct {
+    uint16_t yaw, pitch; /* direction towards the light */
+    uint8_t ambient, diffuse;
+} haltz_gpu_3d_light_t;
+
+typedef struct {
+    uint8_t id;         /* < HALTZ_GPU_3D_MATERIALS */
+    uint8_t kind_flags; /* HALTZ_GPU_3D_KIND_* | _DOUBLE_SIDED | _UNLIT */
+    uint8_t colour;     /* FLAT/SMOOTH: darkest ramp entry. TEXTURE: palette bank (0-15) */
+    uint8_t shades;     /* FLAT/SMOOTH: 1..64, colour + shades <= 256. TEXTURE: 0 */
+    uint8_t pattern;    /* TEXTURE: first pattern. Otherwise 0 */
+    uint8_t tex_size;   /* TEXTURE: 0..HALTZ_GPU_3D_TEX_MAX. Otherwise 0 */
+} haltz_gpu_3d_material_t;
+
+typedef struct {
+    uint8_t id;       /* < HALTZ_GPU_3D_MESHES */
+    uint16_t verts;   /* 1..HALTZ_GPU_3D_POOL_VERTS */
+    uint16_t tris;    /* 1..HALTZ_GPU_3D_POOL_TRIS */
+} haltz_gpu_3d_mesh_t;
+
+typedef struct {
+    int16_t x, y, z;    /* model units */
+    int8_t nx, ny, nz;  /* normal, 127 = 1.0, need not be unit length */
+} haltz_gpu_3d_vertex_t;
+
+typedef struct {
+    uint8_t mesh;
+    uint16_t first;
+    uint8_t count; /* 1..HALTZ_GPU_3D_VERTS_MAX */
+    haltz_gpu_3d_vertex_t v[HALTZ_GPU_3D_VERTS_MAX];
+} haltz_gpu_3d_verts_t;
+
+typedef struct {
+    uint16_t a, b, c;  /* vertex indices in the mesh, clockwise seen from the front */
+    uint8_t material;  /* < HALTZ_GPU_3D_MATERIALS */
+    uint8_t uv[6];     /* ua, va, ub, vb, uc, vc: texel coordinates, wrap */
+} haltz_gpu_3d_triangle_t;
+
+typedef struct {
+    uint8_t mesh;
+    uint16_t first;
+    uint8_t count; /* 1..HALTZ_GPU_3D_TRIS_MAX */
+    haltz_gpu_3d_triangle_t t[HALTZ_GPU_3D_TRIS_MAX];
+} haltz_gpu_3d_tris_t;
+
+typedef struct {
+    uint8_t id;    /* < HALTZ_GPU_3D_OBJECTS */
+    uint8_t mesh;  /* < HALTZ_GPU_3D_MESHES */
+    uint8_t flags; /* HALTZ_GPU_3D_OBJ_VISIBLE, other bits 0 */
+    int16_t x, y, z;
+    uint16_t yaw, pitch, roll;
+    uint16_t scale; /* 8.8 fixed point, 256 = 1.0 */
+} haltz_gpu_3d_object_t;
+
 /* ---- GPU -> S3 --------------------------------------------------------------------------- */
 
 typedef struct {
@@ -154,6 +225,8 @@ typedef struct {
     uint16_t cmd_errors;  /* wraps */
     uint16_t rx_overruns; /* wraps; must stay 0 */
     uint32_t uptime_ms;   /* going backwards = the GPU rebooted */
+    uint16_t tris;        /* 3D triangles drawn in the last frame */
+    uint16_t tri_drops;   /* 3D triangles dropped over the per-frame limit (wraps) */
 } haltz_gpu_status_t;
 
 /* ---- pack / unpack ----------------------------------------------------------------------- */
@@ -182,13 +255,22 @@ HALTZ_GPU_DECLARE(bmp_pixels)
 HALTZ_GPU_DECLARE(bmp_fill)
 HALTZ_GPU_DECLARE(bmp_line)
 HALTZ_GPU_DECLARE(bmp_copy)
+HALTZ_GPU_DECLARE(3d_viewport)
+HALTZ_GPU_DECLARE(3d_camera)
+HALTZ_GPU_DECLARE(3d_light)
+HALTZ_GPU_DECLARE(3d_material)
+HALTZ_GPU_DECLARE(3d_mesh)
+HALTZ_GPU_DECLARE(3d_verts)
+HALTZ_GPU_DECLARE(3d_tris)
+HALTZ_GPU_DECLARE(3d_object)
 HALTZ_GPU_DECLARE(status)
 
 #undef HALTZ_GPU_DECLARE
 
 /* ---- any S3 -> GPU command --------------------------------------------------------------- */
 
-/* One decoded drawing/control command. u is selected by type. GPU_INIT, GPU_STATUS_REQ: no u. */
+/* One decoded drawing/control command. u is selected by type.
+ * GPU_INIT, GPU_STATUS_REQ, GPU_3D_RESET: no u. */
 typedef struct {
     uint8_t type; /* HALTZ_MSG_GPU_* */
     union {
@@ -210,6 +292,14 @@ typedef struct {
         haltz_gpu_bmp_fill_t bmp_fill;
         haltz_gpu_bmp_line_t bmp_line;
         haltz_gpu_bmp_copy_t bmp_copy;
+        haltz_gpu_3d_viewport_t g3d_viewport;
+        haltz_gpu_3d_camera_t g3d_camera;
+        haltz_gpu_3d_light_t g3d_light;
+        haltz_gpu_3d_material_t g3d_material;
+        haltz_gpu_3d_mesh_t g3d_mesh;
+        haltz_gpu_3d_verts_t g3d_verts;
+        haltz_gpu_3d_tris_t g3d_tris;
+        haltz_gpu_3d_object_t g3d_object;
     } u;
 } haltz_gpu_cmd_t;
 

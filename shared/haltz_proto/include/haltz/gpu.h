@@ -42,7 +42,8 @@ extern "C" {
 #define HALTZ_GPU_LAYER_TILES    0x02u
 #define HALTZ_GPU_LAYER_SPRITES  0x04u
 #define HALTZ_GPU_LAYER_TEXT     0x08u
-#define HALTZ_GPU_LAYERS_ALL     0x0Fu /* other bits must be 0 */
+#define HALTZ_GPU_LAYER_3D       0x10u /* drawn between BITMAP and TILES (gpu-hdmi-3d-v1.md) */
+#define HALTZ_GPU_LAYERS_ALL     0x1Fu /* other bits must be 0 */
 #define HALTZ_GPU_LAYERS_DEFAULT (HALTZ_GPU_LAYER_TEXT | HALTZ_GPU_LAYER_SPRITES)
 
 /* ---- 3. Colours -------------------------------------------------------------------------- */
@@ -144,6 +145,50 @@ enum {
 #define HALTZ_GPU_SPR_VFLIP      0x20u
 #define HALTZ_GPU_SPR_ABOVE_TEXT 0x40u
 #define HALTZ_GPU_SPR_VISIBLE    0x80u
+
+/* ---- 3D layer (docs/gpu-hdmi-3d-v1.md section 5) ---------------------------------------- */
+#define HALTZ_GPU_3D_MESHES    64
+#define HALTZ_GPU_3D_MATERIALS 64
+#define HALTZ_GPU_3D_OBJECTS   64
+/* Vertex and triangle pools shared by all meshes (bump allocation, GPU_3D_RESET frees all).
+ * They are also the per-frame limits: at most this many vertices / triangles are drawn. */
+#define HALTZ_GPU_3D_POOL_VERTS 2048
+#define HALTZ_GPU_3D_POOL_TRIS  2048
+/* Extra vertices/triangles near-plane clipping may add in one frame (beyond the pools). */
+#define HALTZ_GPU_3D_CLIP_EXTRA 512
+
+/* GPU_3D_MATERIAL kind_flags */
+#define HALTZ_GPU_3D_KIND_MASK     0x03u
+#define HALTZ_GPU_3D_KIND_FLAT     0x00u /* one shade per triangle */
+#define HALTZ_GPU_3D_KIND_SMOOTH   0x01u /* shade per vertex, interpolated, 4x4 ordered dither */
+#define HALTZ_GPU_3D_KIND_TEXTURE  0x02u /* patterns as texture, unlit in v1 */
+#define HALTZ_GPU_3D_DOUBLE_SIDED  0x40u /* no back-face culling */
+#define HALTZ_GPU_3D_UNLIT         0x80u /* always the brightest ramp entry */
+#define HALTZ_GPU_3D_MAT_RESERVED  0x3Cu /* must be 0; kind 3 is reserved too */
+#define HALTZ_GPU_3D_SHADES_MAX    64
+#define HALTZ_GPU_3D_TEX_MAX       2 /* tex_size: 0 = 1x1, 1 = 2x2, 2 = 4x4 patterns */
+
+/* GPU_3D_OBJECT flags */
+#define HALTZ_GPU_3D_OBJ_VISIBLE  0x80u /* bits 0-6 must be 0 */
+
+/* GPU_3D_CAMERA limits */
+#define HALTZ_GPU_3D_FOV_MIN 20  /* degrees, horizontal */
+#define HALTZ_GPU_3D_FOV_MAX 160
+
+/* GPU_3D_VIEWPORT: on screen, w and h at least this */
+#define HALTZ_GPU_3D_VIEWPORT_MIN 8
+
+/* Defaults set by GPU_3D_RESET (and GPU_INIT) */
+#define HALTZ_GPU_3D_DEF_FOV      90
+#define HALTZ_GPU_3D_DEF_NEAR     16
+#define HALTZ_GPU_3D_DEF_FAR      4096
+#define HALTZ_GPU_3D_DEF_LIGHT_YAW   57344 /* 45 degrees left */
+#define HALTZ_GPU_3D_DEF_LIGHT_PITCH 8192  /* 45 degrees up */
+#define HALTZ_GPU_3D_DEF_AMBIENT  64
+#define HALTZ_GPU_3D_DEF_DIFFUSE  191
+#define HALTZ_GPU_3D_DEF_COLOUR   232 /* default material: FLAT on the 24 greys */
+#define HALTZ_GPU_3D_DEF_SHADES   24
+#define HALTZ_GPU_3D_SCALE_ONE    256 /* object scale is 8.8 fixed point */
 
 /* ---- 4. GPU_STATUS flags ----------------------------------------------------------------- */
 #define HALTZ_GPU_STATUS_BUSY      0x01u /* BUSY line is high */

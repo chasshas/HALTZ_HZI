@@ -79,7 +79,7 @@ Measured today (2026-12-08 build): .data 7.3 KB + .bss 182 KB + heap 2 KB + stac
 | Frame buffers, 2 x 320 x 240 x 8 bit | 153,600 | front (scanout) and back (drawing) |
 | Scanout line buffers, 2 x 320 x 2 | 1,280 | scratch RAM; 2,560 if HSTX can't repeat pixels |
 | Scanout palette | 512 | |
-| 3D mesh pool | 49,152 | vertices and triangles of every mesh |
+| 3D mesh pools | 49,152 | 2,048 vertices x 10 + 2,048 triangles x 14 |
 | 3D tables | about 2 KB | 64 meshes, 64 materials, 64 objects, camera, light |
 | 3D transformed vertices, 2048 x 16 | 32,768 | per frame |
 | 3D visible triangles, 2048 x 8 | 16,384 | per frame |
@@ -114,10 +114,10 @@ The S3's shadow (`gpu_state_t` in PSRAM) grows by the mesh pool and the 3D table
 | Camera | 1 | position, yaw, pitch, roll, horizontal field of view (degrees), near and far distance |
 | Light | 1 | direction (yaw, pitch), ambient level, diffuse level |
 | Materials | 64 | kind, colour ramp or texture, flags |
-| Meshes | 64 | vertices (x, y, z, normal) and triangles (3 corners, material, texture coordinates), in one 48 KB pool |
+| Meshes | 64 | vertices (x, y, z, normal) and triangles (3 corners, material, texture coordinates), in two pools shared by all meshes: 2,048 vertices (20 KB) and 2,048 triangles (28 KB) |
 | Objects | 64 | mesh, position, rotation, scale, visible |
 
-Mesh pool use: 10 bytes per vertex, 14 per triangle. For example a 300-triangle ship with 160 vertices takes 5.8 KB; the pool holds about 2,500 triangles with their vertices in total.
+Pool use: 10 bytes per vertex, 14 per triangle. For example a 300-triangle ship with 160 vertices takes 5.8 KB. The pool sizes are also the per-frame limits, so everything loaded can be on screen at once.
 
 ### Materials and shading (all in the 256-colour palette)
 - **FLAT**: one shade per triangle from the light. A ramp of `shades` palette entries starting at `colour`, darkest first; light 0-255 picks an entry.
@@ -137,7 +137,7 @@ Default materials after 3D_RESET: all 64 are FLAT on the 24 greys (colour 232, 2
 Anything that changes the 3D state (camera, light, an object, a mesh, a material, the viewport) marks the whole viewport dirty. A 3D scene that doesn't change costs nothing per frame.
 
 ## 6. New messages
-IDs 0x34-0x3C (free in the GPU range). All S3 -> GPU, no reply, NAK BAD_VALUE / BAD_LEN rules as in gpu-protocol-v1. A NAK with HALTZ_ERR_NO_SPACE (2) means the mesh pool is full.
+IDs 0x34-0x3C (free in the GPU range). All S3 -> GPU, no reply, NAK BAD_VALUE / BAD_LEN rules as in gpu-protocol-v1. A NAK with HALTZ_ERR_NO_SPACE (2) means a mesh pool is full.
 
 | ID | Name | LEN | Payload |
 |---|---|---|---|
@@ -158,7 +158,7 @@ IDs 0x34-0x3C (free in the GPU range). All S3 -> GPU, no reply, NAK BAD_VALUE / 
 - **GPU_3D_VIEWPORT**: must lie on the screen, w and h at least 8.
 - **GPU_3D_CAMERA**: fov 20-160 degrees (horizontal; the vertical one follows from the viewport's shape). 1 <= near < far.
 - **GPU_3D_MATERIAL**: id < 64. kind_flags bits 0-1 kind (0 FLAT, 1 SMOOTH, 2 TEXTURE, 3 reserved), bit 6 DOUBLE_SIDED, bit 7 UNLIT, bits 2-5 must be 0. FLAT/SMOOTH: `colour` is the darkest ramp entry, `shades` 1-64 and colour + shades <= 256; `pattern`, `tex_size` must be 0. TEXTURE: `colour` bits 0-3 are the palette bank (bits 4-7 0), `shades` must be 0, `tex_size` 0 / 1 / 2 = 1 x 1 / 2 x 2 / 4 x 4 patterns, the last pattern used must be < 256.
-- **GPU_3D_MESH**: id < 64, vertices 1-4096, triangles 1-4096. Reserves room in the pool, contents all 0. Defining an id again reuses its room if the new mesh fits there, otherwise NAK NO_SPACE (GPU_3D_RESET frees everything; programs load all meshes at start).
+- **GPU_3D_MESH**: id < 64, vertices 1-2048, triangles 1-2048. Reserves room in the pool, contents all 0. Defining an id again reuses its room if the new mesh fits there, otherwise NAK NO_SPACE (GPU_3D_RESET frees everything; programs load all meshes at start).
 - **GPU_3D_VERTS / GPU_3D_TRIS**: write entries `first` ... `first + n - 1` of a defined mesh; they must exist. Corners a, b, c < the mesh's vertex count; material < 64. Up to 27 vertices or 19 triangles per message.
 - **GPU_3D_OBJECT**: id < 64, mesh < 64. flags bit 7 visible, bits 0-6 must be 0. An object whose mesh isn't defined draws nothing. Higher ids don't draw on top of lower ones; depth decides.
 - **GPU_STATUS** grows from 18 to 22 bytes: `tris` u16 (triangles drawn in the last frame) and `tri_drops` u16 (triangles dropped over the per-frame limit, wraps).

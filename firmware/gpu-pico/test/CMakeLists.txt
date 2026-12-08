@@ -2,7 +2,9 @@
 #   cmake -S firmware/gpu-pico/test -B build-gpu-test
 #   cmake --build build-gpu-test
 #   ./build-gpu-test/gpu_render_tests [png_dir]
-# With png_dir it also writes boot.png and demo frames, to look at the result.
+#   ./build-gpu-test/gpu_state3d_tests
+#   ./build-gpu-test/gpu_3d_tests [png_dir]
+# With png_dir they also write pictures (boot.png, demo frames, 3D scenes) to look at.
 cmake_minimum_required(VERSION 3.13)
 project(haltz_gpu_tests C)
 
@@ -13,8 +15,28 @@ add_executable(gpu_render_tests
     render_reference.c
     ../src/gpu_state.c
     ../src/gpu_render.c
+    ../src/gpu_3d.c
     ../src/gpu_scenes.c)
-target_include_directories(gpu_render_tests PRIVATE ../src)
-target_link_libraries(gpu_render_tests haltz_proto)
-set_target_properties(gpu_render_tests PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
-target_compile_options(gpu_render_tests PRIVATE -Wall -Wextra)
+
+# 3D messages applied to the picture state (gpu_state.c): every test_state3d*.c file.
+file(GLOB STATE3D_TEST_SRCS CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/test_state3d*.c)
+add_executable(gpu_state3d_tests
+    ${STATE3D_TEST_SRCS}
+    ../src/gpu_state.c
+    ../src/gpu_3d.c)
+
+# 3D renderer (gpu_3d.c): every test_3d*.c file.
+file(GLOB R3D_TEST_SRCS CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/test_3d*.c)
+add_executable(gpu_3d_tests
+    ${R3D_TEST_SRCS}
+    ../src/gpu_state.c
+    ../src/gpu_render.c
+    ../src/gpu_3d.c
+    ../src/gpu_scenes.c)
+
+foreach(t gpu_render_tests gpu_state3d_tests gpu_3d_tests)
+  target_include_directories(${t} PRIVATE ../src)
+  target_link_libraries(${t} haltz_proto m)
+  set_target_properties(${t} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+  target_compile_options(${t} PRIVATE -Wall -Wextra)
+endforeach()

@@ -35,6 +35,7 @@ add_executable(hzsim
     # GPU firmware: picture state and renderer
     ${GPU}/src/gpu_state.c
     ${GPU}/src/gpu_render.c
+    ${GPU}/src/gpu_3d.c
     # I/O firmware: sound sequencer and LED patterns
     ${IO}/main/tunes.c
     ${IO}/main/ledfx.c)

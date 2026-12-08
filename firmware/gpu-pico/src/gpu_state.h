@@ -36,6 +36,40 @@ typedef struct {
     uint8_t attr; /* HALTZ_GPU_SPR_* */
 } gpu_sprite_t;
 
+/*
+ * 3D layer state (docs/gpu-hdmi-3d-v1.md section 5). Changed only by gpu_state_apply().
+ *
+ * Meshes take ranges of the two pools by bump allocation (verts_used / tris_used); a mesh
+ * defined again reuses its range if the new sizes fit its room. GPU_3D_RESET (and GPU_INIT)
+ * frees everything.
+ *
+ * gen: every change that can alter the 3D picture's geometry or lighting (viewport, camera,
+ * light, materials, meshes, vertices, triangles, objects, reset, init) sets gen to a new value
+ * from a process-wide counter, so (state pointer, gen) never repeats for different content.
+ * gpu_3d.c caches its per-frame work (transform, cull, clip) under that key. Patterns
+ * (textures) are read live while drawing and need no gen change.
+ */
+typedef struct {
+    uint16_t verts, tris;         /* sizes from GPU_3D_MESH; 0 = not defined */
+    uint16_t vert0, tri0;         /* first entry in vert_pool / tri_pool */
+    uint16_t vert_room, tri_room; /* entries reserved (>= verts, tris) */
+    uint16_t extent;              /* largest |x|, |y| or |z| written since GPU_3D_MESH, model
+                                     units (conservative bound: never shrinks) */
+} gpu_3d_mesh_t;
+
+typedef struct {
+    uint32_t gen;
+    haltz_gpu_3d_viewport_t viewport;
+    haltz_gpu_3d_camera_t camera;
+    haltz_gpu_3d_light_t light;
+    haltz_gpu_3d_material_t materials[HALTZ_GPU_3D_MATERIALS]; /* .id = index */
+    gpu_3d_mesh_t meshes[HALTZ_GPU_3D_MESHES];
+    haltz_gpu_3d_object_t objects[HALTZ_GPU_3D_OBJECTS];         /* .id = index */
+    uint16_t verts_used, tris_used;                              /* pool fill */
+    haltz_gpu_3d_vertex_t vert_pool[HALTZ_GPU_3D_POOL_VERTS];
+    haltz_gpu_3d_triangle_t tri_pool[HALTZ_GPU_3D_POOL_TRIS];
+} gpu_3d_state_t;
+
 typedef struct {
     uint16_t palette[HALTZ_GPU_PALETTE_SIZE];
     uint8_t font[HALTZ_GPU_FONT_GLYPHS][HALTZ_GPU_GLYPH_BYTES];
@@ -54,6 +88,8 @@ typedef struct {
     gpu_sprite_t sprites[HALTZ_GPU_SPRITES];
 
     uint8_t bitmap[HALTZ_GPU_SCREEN_H][HALTZ_GPU_SCREEN_W];
+
+    gpu_3d_state_t g3d;
 
     uint64_t dirty[GPU_CELLS_Y]; /* bit c of dirty[r]: cell (c, r) changed since last take */
 } gpu_state_t;
