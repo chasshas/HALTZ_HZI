@@ -140,10 +140,19 @@ types the Bluetooth keyboard into its console window. Its I/O keys (on the S3's 
 `e` reset the I/O board, `k` link test.
 
 VM programs (`docs/vm-v1.md` section 11): keys `1` HELLO, `2` SPIN (prints its speed), `3`
-PLAY (stick, keys, sound, LED). The program gets the screen and the Bluetooth keyboard. The
+PLAY (stick, keys, sound, LED), `4` CUBE3D (the 3D layer: stick turns and walks, Esc quits).
+The program gets the screen and the Bluetooth keyboard. The
 BOOT button or Ctrl+Alt+Backspace halts it and shows the monitor; then `c` continue, `n` step,
 `x` end (keyboard or USB console; `h` halts from the USB console too). After changing an
 example in `tools/vm-examples`, run `python3 tools/gen_vm_builtin.py`.
+
+3D models for programs (`docs/gpu-hdmi-3d-v1.md`): `tools/gen_mesh.py` turns a Wavefront
+`.obj` file, or a built-in cube, sphere or floor, into the vertex and triangle tables the
+G3D_VERTS / G3D_TRIS system calls take (or C arrays for `gpu3d_load_mesh()`):
+
+```bash
+python3 tools/gen_mesh.py model.obj --label ship --fit 100 > ship.s
+```
 
 PC tests for the S3's portable code (shadow replay, console, demo, keyboard decoding):
 
