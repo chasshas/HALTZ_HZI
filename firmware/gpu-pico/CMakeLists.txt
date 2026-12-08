@@ -48,7 +48,21 @@ endif()
 if(NOT (HALTZ_GPU_WIRING EQUAL 1 OR HALTZ_GPU_WIRING EQUAL 2))
     message(FATAL_ERROR "HALTZ_GPU_WIRING must be 1 or 2")
 endif()
-message(STATUS "HALTZ GPU: wiring ${HALTZ_GPU_WIRING}, ${HALTZ_GPU_SYS_MHZ} MHz")
+# HDMI output (docs/gpu-hdmi-3d-v1.md): needs wiring 2 and 252 MHz. With it the picture is on
+# HDMI and the TFT mirrors it; without it the TFT alone, as before.
+if(HALTZ_GPU_WIRING EQUAL 2 AND HALTZ_GPU_SYS_MHZ EQUAL 252)
+    option(HALTZ_GPU_HDMI "GPU firmware drives HDMI (TFT as mirror)" ON)
+else()
+    set(HALTZ_GPU_HDMI OFF)
+endif()
+if(HALTZ_GPU_HDMI)
+    set(HALTZ_GPU_HDMI_SRCS src/hdmi.c src/screen_hdmi.c)
+    set(HALTZ_GPU_HDMI_DEF 1)
+else()
+    set(HALTZ_GPU_HDMI_SRCS)
+    set(HALTZ_GPU_HDMI_DEF 0)
+endif()
+message(STATUS "HALTZ GPU: wiring ${HALTZ_GPU_WIRING}, ${HALTZ_GPU_SYS_MHZ} MHz, HDMI ${HALTZ_GPU_HDMI}")
 
 # The GPU firmware (docs/gpu-protocol-v1.md). gpu_state/gpu_render/gpu_scenes are portable
 # C with PC tests in test/ (they build without the Pico SDK).
@@ -60,11 +74,13 @@ add_executable(haltz_gpu
     src/gpu_state.c
     src/gpu_render.c
     src/gpu_3d.c
-    src/gpu_scenes.c)
+    src/gpu_scenes.c
+    ${HALTZ_GPU_HDMI_SRCS})
 target_compile_options(haltz_gpu PRIVATE -Wall -Wextra)
 target_compile_definitions(haltz_gpu PRIVATE
     ${HALTZ_GPU_CLOCK_DEFS}
     HALTZ_GPU_WIRING=${HALTZ_GPU_WIRING}
+    HALTZ_GPU_HDMI=${HALTZ_GPU_HDMI_DEF}
     PICO_STACK_SIZE=0x1000                 # core 0: 4 KB
     GPU_RENDER_IN_RAM=1                    # gpu_render.c runs from RAM, not the flash cache
     PICO_STDIO_USB_STDOUT_TIMEOUT_US=2000) # a stalled terminal must not stall the link
