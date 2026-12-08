@@ -182,6 +182,13 @@ cmake -S firmware/gpu-pico -B firmware/gpu-pico/build -G Ninja -DHALTZ_GPU_WIRIN
 The options are cached in the build folder: switch back with `-DHALTZ_GPU_WIRING=2`. The
 banner (`v` on the console) shows the clocks, the core voltage, the flash clock and the pins.
 
+HDMI (wiring 2 and 252 MHz; the cable is in `docs/gpu-hdmi-3d-v1.md` section 2): the build
+also makes `haltz_gpu_hdmi_test.uf2`, a test firmware that only drives HDMI (keys `p` next
+picture, `a` animation, `d` / `f` pin drive strength and slew, `s` statistics). Check the
+cable with it first, then flash `haltz_gpu.uf2`: with `HALTZ_GPU_HDMI` (on by default for
+this setup) the picture goes to HDMI at 60 fps and the TFT mirrors it (`m` on the console
+turns the mirror off). `3` on the GPU console runs a 3D demo (before the S3 connects).
+
 The GPU firmware implements `docs/gpu-protocol-v1.md`. After flashing it, the TFT shows a
 boot screen (version, a row of colour blocks to check the panel colours, "waiting for
 CPU...").
