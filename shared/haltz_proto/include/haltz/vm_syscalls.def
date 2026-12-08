@@ -15,6 +15,7 @@ X(FRAME, 0x01, 0, 1)
 X(TIME_MS, 0x02, 0, 2)
 X(RANDOM, 0x03, 0, 1)
 X(SLEEP_MS, 0x04, 1, 0)
+X(SINCOS, 0x05, 1, 2)
 
 // ---- console (the text layer used as a terminal) ----
 X(PUTC, 0x08, 1, 0)
@@ -43,6 +44,18 @@ X(BMP_PIXELS, 0x30, 4, 1)
 X(BMP_FILL, 0x31, 5, 1)
 X(BMP_LINE, 0x32, 5, 1)
 X(BMP_COPY, 0x33, 6, 1)
+
+// ---- 3D layer (same numbers as the GPU_3D_* messages; docs/gpu-hdmi-3d-v1.md) ----
+// CAMERA and OBJECT take the address of a record laid out like the message payload.
+X(G3D_RESET, 0x34, 0, 1)
+X(G3D_VIEWPORT, 0x35, 4, 1)
+X(G3D_CAMERA, 0x36, 1, 1)
+X(G3D_LIGHT, 0x37, 4, 1)
+X(G3D_MATERIAL, 0x38, 6, 1)
+X(G3D_MESH, 0x39, 3, 1)
+X(G3D_VERTS, 0x3A, 4, 1)
+X(G3D_TRIS, 0x3B, 4, 1)
+X(G3D_OBJECT, 0x3C, 1, 1)
 
 // ---- input ----
 X(KEY_GET, 0x40, 0, 3)

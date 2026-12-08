@@ -50,7 +50,7 @@ static void test_vm_tables(void) {
             CHECK(s->num == n && s->args <= 6 && s->results <= 3 && s->name != NULL);
         }
     }
-    CHECK(calls == 43); /* update when vm_syscalls.def grows */
+    CHECK(calls == 53); /* update when vm_syscalls.def grows */
     CHECK(strcmp(haltz_vm_sys_info(HALTZ_SYS_PRINT)->name, "PRINT") == 0);
     CHECK(haltz_vm_sys_info(HALTZ_SYS_KEY_GET)->results == 3);
     CHECK(haltz_vm_sys_info(0x07) == NULL);
@@ -61,6 +61,26 @@ static void test_vm_tables(void) {
     CHECK((int)HALTZ_SYS_GFX_INIT == (int)HALTZ_MSG_GPU_INIT);
     CHECK((int)HALTZ_SYS_LED == (int)HALTZ_MSG_IO_LED);
     CHECK((int)HALTZ_SYS_VOLUME == (int)HALTZ_MSG_IO_VOLUME);
+    CHECK((int)HALTZ_SYS_G3D_RESET == (int)HALTZ_MSG_GPU_3D_RESET);
+    CHECK((int)HALTZ_SYS_G3D_OBJECT == (int)HALTZ_MSG_GPU_3D_OBJECT);
+    CHECK(haltz_vm_sys_info(HALTZ_SYS_SINCOS)->results == 2);
+
+    /* SINCOS (no libm here): on the unit circle within 1 for both values, odd and
+     * periodic, spot values from a calculator, exact at the quarter turns. */
+    int off_circle = 0;
+    for (uint32_t a = 0; a < 65536u; a += 7u) {
+        int32_t sn = haltz_vm_sin16((uint16_t)a), cs = haltz_vm_cos16((uint16_t)a);
+        int32_t r2 = sn * sn + cs * cs - 16384 * 16384;
+        /* Each value within 1: |r2| <= 2 (|sin| + |cos|) + 2 <= 2 x 23170 + 2. */
+        off_circle += r2 > 46342 || r2 < -46342;
+        off_circle += haltz_vm_sin16((uint16_t)(65536u - a)) != (a ? -sn : 0);
+    }
+    CHECK(off_circle == 0);
+    CHECK(haltz_vm_sin16(2731) >= 4240 && haltz_vm_sin16(2731) <= 4242); /* 15.0 degrees */
+    CHECK(haltz_vm_sin16(5461) >= 8191 && haltz_vm_sin16(5461) <= 8193); /* 30.0 degrees */
+    CHECK(haltz_vm_sin16(0) == 0 && haltz_vm_sin16(16384) == 16384);
+    CHECK(haltz_vm_sin16(32768) == 0 && haltz_vm_sin16(49152) == -16384);
+    CHECK(haltz_vm_cos16(0) == 16384 && haltz_vm_cos16(32768) == -16384);
 }
 
 /* ---- ALU against a reference written differently (signed and wide arithmetic) ---------- */

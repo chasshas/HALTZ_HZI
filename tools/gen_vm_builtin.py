@@ -18,7 +18,8 @@ import hzasm  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "firmware" / "cpu-s3" / "src" / "vm_builtin.c"
 # Bring-up keys 1, 2, 3 ... start them in this order.
-PROGRAMS = ["tools/vm-examples/hello.s", "tools/vm-examples/spin.s", "tools/vm-examples/play.s"]
+PROGRAMS = ["tools/vm-examples/hello.s", "tools/vm-examples/spin.s", "tools/vm-examples/play.s",
+            "tools/vm-examples/cube3d.s"]
 
 
 def generate():

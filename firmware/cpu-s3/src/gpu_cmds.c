@@ -243,3 +243,129 @@ haltz_err_t gpu_bmp_copy(uint16_t sx, uint16_t sy, uint16_t w, uint16_t h, int16
     c.u.bmp_copy = (haltz_gpu_bmp_copy_t){sx, sy, w, h, dx, dy};
     return gpu_cmd(&c);
 }
+
+/* ---- 3D layer ---------------------------------------------------------------------------- */
+
+haltz_err_t gpu3d_reset(void) {
+    haltz_gpu_cmd_t c = {.type = HALTZ_MSG_GPU_3D_RESET};
+    return gpu_cmd(&c);
+}
+
+haltz_err_t gpu3d_viewport(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
+    haltz_gpu_cmd_t c = {.type = HALTZ_MSG_GPU_3D_VIEWPORT};
+    c.u.g3d_viewport = (haltz_gpu_3d_viewport_t){x, y, w, h};
+    return gpu_cmd(&c);
+}
+
+haltz_err_t gpu3d_camera(const haltz_gpu_3d_camera_t *camera) {
+    if (camera == NULL) {
+        return HALTZ_ERR_ARG;
+    }
+    haltz_gpu_cmd_t c = {.type = HALTZ_MSG_GPU_3D_CAMERA};
+    c.u.g3d_camera = *camera;
+    return gpu_cmd(&c);
+}
+
+haltz_err_t gpu3d_light(const haltz_gpu_3d_light_t *light) {
+    if (light == NULL) {
+        return HALTZ_ERR_ARG;
+    }
+    haltz_gpu_cmd_t c = {.type = HALTZ_MSG_GPU_3D_LIGHT};
+    c.u.g3d_light = *light;
+    return gpu_cmd(&c);
+}
+
+haltz_err_t gpu3d_material(const haltz_gpu_3d_material_t *material) {
+    if (material == NULL) {
+        return HALTZ_ERR_ARG;
+    }
+    haltz_gpu_cmd_t c = {.type = HALTZ_MSG_GPU_3D_MATERIAL};
+    c.u.g3d_material = *material;
+    return gpu_cmd(&c);
+}
+
+haltz_err_t gpu3d_mesh(uint8_t id, uint16_t verts, uint16_t tris) {
+    haltz_gpu_cmd_t c = {.type = HALTZ_MSG_GPU_3D_MESH};
+    c.u.g3d_mesh = (haltz_gpu_3d_mesh_t){id, verts, tris};
+    return gpu_cmd(&c);
+}
+
+haltz_err_t gpu3d_verts(uint8_t mesh, uint16_t first, const haltz_gpu_3d_vertex_t *v, size_t n) {
+    if (n == 0) {
+        return HALTZ_OK;
+    }
+    if (v == NULL) {
+        return HALTZ_ERR_ARG;
+    }
+    if (first + n > 0xFFFFu) {
+        return HALTZ_ERR_BAD_VALUE;
+    }
+    haltz_gpu_cmd_t c = {.type = HALTZ_MSG_GPU_3D_VERTS};
+    while (n > 0) {
+        size_t k = n < HALTZ_GPU_3D_VERTS_MAX ? n : HALTZ_GPU_3D_VERTS_MAX;
+        c.u.g3d_verts.mesh = mesh;
+        c.u.g3d_verts.first = first;
+        c.u.g3d_verts.count = (uint8_t)k;
+        memcpy(c.u.g3d_verts.v, v, k * sizeof(*v));
+        haltz_err_t err = gpu_cmd(&c);
+        if (err != HALTZ_OK) {
+            return err;
+        }
+        first = (uint16_t)(first + k);
+        v += k;
+        n -= k;
+    }
+    return HALTZ_OK;
+}
+
+haltz_err_t gpu3d_tris(uint8_t mesh, uint16_t first, const haltz_gpu_3d_triangle_t *t, size_t n) {
+    if (n == 0) {
+        return HALTZ_OK;
+    }
+    if (t == NULL) {
+        return HALTZ_ERR_ARG;
+    }
+    if (first + n > 0xFFFFu) {
+        return HALTZ_ERR_BAD_VALUE;
+    }
+    haltz_gpu_cmd_t c = {.type = HALTZ_MSG_GPU_3D_TRIS};
+    while (n > 0) {
+        size_t k = n < HALTZ_GPU_3D_TRIS_MAX ? n : HALTZ_GPU_3D_TRIS_MAX;
+        c.u.g3d_tris.mesh = mesh;
+        c.u.g3d_tris.first = first;
+        c.u.g3d_tris.count = (uint8_t)k;
+        memcpy(c.u.g3d_tris.t, t, k * sizeof(*t));
+        haltz_err_t err = gpu_cmd(&c);
+        if (err != HALTZ_OK) {
+            return err;
+        }
+        first = (uint16_t)(first + k);
+        t += k;
+        n -= k;
+    }
+    return HALTZ_OK;
+}
+
+haltz_err_t gpu3d_object(const haltz_gpu_3d_object_t *object) {
+    if (object == NULL) {
+        return HALTZ_ERR_ARG;
+    }
+    haltz_gpu_cmd_t c = {.type = HALTZ_MSG_GPU_3D_OBJECT};
+    c.u.g3d_object = *object;
+    return gpu_cmd(&c);
+}
+
+haltz_err_t gpu3d_load_mesh(uint8_t id, const haltz_gpu_3d_vertex_t *v, size_t nv,
+                            const haltz_gpu_3d_triangle_t *t, size_t nt) {
+    if (nv == 0 || nt == 0 || nv > HALTZ_GPU_3D_POOL_VERTS || nt > HALTZ_GPU_3D_POOL_TRIS) {
+        return HALTZ_ERR_BAD_VALUE;
+    }
+    haltz_err_t err = gpu3d_mesh(id, (uint16_t)nv, (uint16_t)nt);
+    if (err == HALTZ_OK) {
+        err = gpu3d_verts(id, 0, v, nv);
+    }
+    if (err == HALTZ_OK) {
+        err = gpu3d_tris(id, 0, t, nt);
+    }
+    return err;
+}

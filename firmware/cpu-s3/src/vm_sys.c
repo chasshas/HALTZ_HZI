@@ -67,6 +67,54 @@ static bool key_held(uint8_t usage) {
     return false;
 }
 
+/* ---- 3D (docs/gpu-hdmi-3d-v1.md section 7) ----------------------------------------------- */
+
+static haltz_gpu_cmd_t s_g3d_cmd; /* VM task only; too big for its stack */
+
+/* G3D_CAMERA / G3D_OBJECT: r0 = address of a record laid out exactly like the message
+ * payload, so the shared unpack rules check it. */
+static haltz_err_t g3d_record(haltz_vm_t *vm, uint8_t num) {
+    size_t len = num == HALTZ_SYS_G3D_CAMERA ? HALTZ_MSG_GPU_3D_CAMERA_LEN
+                                             : HALTZ_MSG_GPU_3D_OBJECT_LEN;
+    if (!haltz_vm_buf_ok(R(0), len)) {
+        return HALTZ_ERR_BAD_VALUE;
+    }
+    haltz_err_t err = haltz_gpu_cmd_unpack(&s_g3d_cmd, num, &vm->mem[R(0)], len);
+    return err == HALTZ_OK ? gpu_cmd(&s_g3d_cmd) : err;
+}
+
+/* G3D_VERTS / G3D_TRIS: mesh, first, addr, n. n entries of 9 / 13 bytes (the message's entry
+ * layout) from addr, sent as as many messages as needed. Stops at the first refused one. */
+static haltz_err_t g3d_entries(haltz_vm_t *vm, uint8_t num) {
+    bool verts = num == HALTZ_SYS_G3D_VERTS;
+    unsigned size = verts ? 9u : 13u;
+    unsigned per = verts ? HALTZ_GPU_3D_VERTS_MAX : HALTZ_GPU_3D_TRIS_MAX;
+    uint16_t first = R(1), addr = R(2), n = R(3);
+    if (!fits_u8(R(0)) || !haltz_vm_buf_ok(addr, (uint32_t)n * size) ||
+        (uint32_t)first + n > 0xFFFFu) {
+        return HALTZ_ERR_BAD_VALUE;
+    }
+    uint8_t payload[HALTZ_MAX_PAYLOAD];
+    while (n > 0) {
+        unsigned k = n < per ? n : per;
+        payload[0] = (uint8_t)R(0);
+        payload[1] = (uint8_t)first;
+        payload[2] = (uint8_t)(first >> 8);
+        memcpy(&payload[3], &vm->mem[addr], k * size);
+        haltz_err_t err = haltz_gpu_cmd_unpack(&s_g3d_cmd, num, payload, 3u + k * size);
+        if (err == HALTZ_OK) {
+            err = gpu_cmd(&s_g3d_cmd);
+        }
+        if (err != HALTZ_OK) {
+            return err;
+        }
+        first = (uint16_t)(first + k);
+        addr = (uint16_t)(addr + k * size);
+        n = (uint16_t)(n - k);
+    }
+    return HALTZ_OK;
+}
+
 static haltz_vm_sys_result_t sys_video(haltz_vm_t *vm, uint8_t num) {
     static uint16_t words[HALTZ_GPU_MAP_W * HALTZ_GPU_MAP_H]; /* VM task only */
     uint8_t *mem = vm->mem;
@@ -168,6 +216,34 @@ static haltz_vm_sys_result_t sys_video(haltz_vm_t *vm, uint8_t num) {
                                      (uint8_t)R(4)));
     case HALTZ_SYS_BMP_COPY:
         return done(vm, gpu_bmp_copy(R(0), R(1), R(2), R(3), (int16_t)R(4), (int16_t)R(5)));
+    case HALTZ_SYS_G3D_RESET:
+        return done(vm, gpu3d_reset());
+    case HALTZ_SYS_G3D_VIEWPORT:
+        return done(vm, gpu3d_viewport(R(0), R(1), R(2), R(3)));
+    case HALTZ_SYS_G3D_LIGHT:
+        if (!u8_args(vm, 0x0C)) {
+            return done(vm, HALTZ_ERR_BAD_VALUE);
+        }
+        return done(vm, gpu3d_light(&(haltz_gpu_3d_light_t){R(0), R(1), (uint8_t)R(2),
+                                                            (uint8_t)R(3)}));
+    case HALTZ_SYS_G3D_MATERIAL:
+        if (!u8_args(vm, 0x3F)) {
+            return done(vm, HALTZ_ERR_BAD_VALUE);
+        }
+        return done(vm, gpu3d_material(&(haltz_gpu_3d_material_t){
+                            (uint8_t)R(0), (uint8_t)R(1), (uint8_t)R(2), (uint8_t)R(3),
+                            (uint8_t)R(4), (uint8_t)R(5)}));
+    case HALTZ_SYS_G3D_MESH:
+        if (!u8_args(vm, 0x01)) {
+            return done(vm, HALTZ_ERR_BAD_VALUE);
+        }
+        return done(vm, gpu3d_mesh((uint8_t)R(0), R(1), R(2)));
+    case HALTZ_SYS_G3D_CAMERA:
+    case HALTZ_SYS_G3D_OBJECT:
+        return done(vm, g3d_record(vm, num));
+    case HALTZ_SYS_G3D_VERTS:
+    case HALTZ_SYS_G3D_TRIS:
+        return done(vm, g3d_entries(vm, num));
     default:
         return HALTZ_VM_SYS_UNKNOWN;
     }
@@ -230,6 +306,10 @@ haltz_vm_sys_result_t vm_sys_call(haltz_vm_t *vm, uint8_t num, void *user) {
     }
     case HALTZ_SYS_RANDOM:
         R(0) = (uint16_t)(esp_random() >> 16);
+        return HALTZ_VM_SYS_OK;
+    case HALTZ_SYS_SINCOS:
+        R(1) = (uint16_t)haltz_vm_cos16(R(0));
+        R(0) = (uint16_t)haltz_vm_sin16(R(0));
         return HALTZ_VM_SYS_OK;
     case HALTZ_SYS_SLEEP_MS: {
         int64_t until = esp_timer_get_time() + (int64_t)R(0) * 1000;

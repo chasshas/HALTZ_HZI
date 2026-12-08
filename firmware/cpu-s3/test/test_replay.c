@@ -195,6 +195,169 @@ static void random_cmd(haltz_gpu_cmd_t *c) {
     }
 }
 
+/* ---- random valid 3D commands -------------------------------------------------------------- */
+
+/* What the generator knows about the meshes it defined, so every command it makes is one the
+ * GPU accepts (no full pool, no undefined mesh, corners inside the mesh). */
+typedef struct {
+    uint16_t verts, tris, vert_room, tri_room;
+} mesh_model_t;
+static mesh_model_t g_mm[HALTZ_GPU_3D_MESHES];
+static int g_mm_verts, g_mm_tris; /* pool fill */
+
+static void mesh_model_reset(void) {
+    memset(g_mm, 0, sizeof(g_mm));
+    g_mm_verts = g_mm_tris = 0;
+}
+
+static int16_t rnd_coord(void) {
+    return (int16_t)rr(-2000, 2000);
+}
+
+static void random_3d_cmd(haltz_gpu_cmd_t *c) {
+    memset(c, 0, sizeof(*c));
+    int defined[HALTZ_GPU_3D_MESHES], nd = 0;
+    for (int i = 0; i < HALTZ_GPU_3D_MESHES; i++) {
+        if (g_mm[i].verts) {
+            defined[nd++] = i;
+        }
+    }
+    switch (rnd() % 12) {
+    case 0:
+        c->type = HALTZ_MSG_GPU_3D_VIEWPORT;
+        c->u.g3d_viewport.x = (uint16_t)rr(0, 300);
+        c->u.g3d_viewport.y = (uint16_t)rr(0, 220);
+        c->u.g3d_viewport.w = (uint16_t)rr(HALTZ_GPU_3D_VIEWPORT_MIN, HALTZ_GPU_SCREEN_W - c->u.g3d_viewport.x);
+        c->u.g3d_viewport.h = (uint16_t)rr(HALTZ_GPU_3D_VIEWPORT_MIN, HALTZ_GPU_SCREEN_H - c->u.g3d_viewport.y);
+        if (c->u.g3d_viewport.x + HALTZ_GPU_3D_VIEWPORT_MIN > HALTZ_GPU_SCREEN_W ||
+            c->u.g3d_viewport.y + HALTZ_GPU_3D_VIEWPORT_MIN > HALTZ_GPU_SCREEN_H) {
+            c->u.g3d_viewport = (haltz_gpu_3d_viewport_t){0, 0, 64, 48};
+        }
+        break;
+    case 1:
+        c->type = HALTZ_MSG_GPU_3D_CAMERA;
+        c->u.g3d_camera = (haltz_gpu_3d_camera_t){rnd_coord(), rnd_coord(), rnd_coord(),
+                                                 (uint16_t)rnd(), (uint16_t)rnd(), (uint16_t)rnd(),
+                                                 (uint8_t)rr(HALTZ_GPU_3D_FOV_MIN, HALTZ_GPU_3D_FOV_MAX),
+                                                 (uint16_t)rr(1, 100), (uint16_t)rr(101, 60000)};
+        break;
+    case 2:
+        c->type = HALTZ_MSG_GPU_3D_LIGHT;
+        c->u.g3d_light = (haltz_gpu_3d_light_t){(uint16_t)rnd(), (uint16_t)rnd(), (uint8_t)rnd(),
+                                               (uint8_t)rnd()};
+        break;
+    case 3: {
+        c->type = HALTZ_MSG_GPU_3D_MATERIAL;
+        haltz_gpu_3d_material_t *m = &c->u.g3d_material;
+        m->id = (uint8_t)rr(0, HALTZ_GPU_3D_MATERIALS - 1);
+        int kind = rr(0, 2);
+        m->kind_flags = (uint8_t)(kind | ((rnd() & 1) ? HALTZ_GPU_3D_DOUBLE_SIDED : 0) |
+                                  ((rnd() & 1) ? HALTZ_GPU_3D_UNLIT : 0));
+        if (kind == HALTZ_GPU_3D_KIND_TEXTURE) {
+            m->colour = (uint8_t)rr(0, 15);
+            m->tex_size = (uint8_t)rr(0, HALTZ_GPU_3D_TEX_MAX);
+            int side = 1 << m->tex_size;
+            m->pattern = (uint8_t)rr(0, 256 - side * side);
+        } else {
+            m->shades = (uint8_t)rr(1, HALTZ_GPU_3D_SHADES_MAX);
+            m->colour = (uint8_t)rr(0, 256 - m->shades);
+        }
+        break;
+    }
+    case 4:
+    case 5: {
+        /* A new mesh while there is room, or a redefinition that fits its room. */
+        int id = rr(0, HALTZ_GPU_3D_MESHES - 1);
+        mesh_model_t *mm = &g_mm[id];
+        int verts, tris;
+        if (mm->verts) {
+            verts = rr(1, mm->vert_room);
+            tris = rr(1, mm->tri_room);
+        } else {
+            int vfree = HALTZ_GPU_3D_POOL_VERTS - g_mm_verts;
+            int tfree = HALTZ_GPU_3D_POOL_TRIS - g_mm_tris;
+            if (vfree < 1 || tfree < 1) {
+                c->type = HALTZ_MSG_GPU_3D_RESET;
+                mesh_model_reset();
+                return;
+            }
+            verts = rr(1, vfree < 200 ? vfree : 200);
+            tris = rr(1, tfree < 300 ? tfree : 300);
+            mm->vert_room = (uint16_t)verts;
+            mm->tri_room = (uint16_t)tris;
+            g_mm_verts += verts;
+            g_mm_tris += tris;
+        }
+        mm->verts = (uint16_t)verts;
+        mm->tris = (uint16_t)tris;
+        c->type = HALTZ_MSG_GPU_3D_MESH;
+        c->u.g3d_mesh = (haltz_gpu_3d_mesh_t){(uint8_t)id, (uint16_t)verts, (uint16_t)tris};
+        break;
+    }
+    case 6:
+    case 7: {
+        if (nd == 0) {
+            c->type = HALTZ_MSG_GPU_3D_RESET;
+            mesh_model_reset();
+            return;
+        }
+        int id = defined[rr(0, nd - 1)];
+        int n = rr(1, g_mm[id].verts < HALTZ_GPU_3D_VERTS_MAX ? g_mm[id].verts : HALTZ_GPU_3D_VERTS_MAX);
+        c->type = HALTZ_MSG_GPU_3D_VERTS;
+        c->u.g3d_verts.mesh = (uint8_t)id;
+        c->u.g3d_verts.first = (uint16_t)rr(0, g_mm[id].verts - n);
+        c->u.g3d_verts.count = (uint8_t)n;
+        for (int k = 0; k < n; k++) {
+            c->u.g3d_verts.v[k] = (haltz_gpu_3d_vertex_t){rnd_coord(), rnd_coord(), rnd_coord(),
+                                                         (int8_t)rnd(), (int8_t)rnd(), (int8_t)rnd()};
+        }
+        break;
+    }
+    case 8:
+    case 9: {
+        if (nd == 0) {
+            c->type = HALTZ_MSG_GPU_3D_RESET;
+            mesh_model_reset();
+            return;
+        }
+        int id = defined[rr(0, nd - 1)];
+        int n = rr(1, g_mm[id].tris < HALTZ_GPU_3D_TRIS_MAX ? g_mm[id].tris : HALTZ_GPU_3D_TRIS_MAX);
+        c->type = HALTZ_MSG_GPU_3D_TRIS;
+        c->u.g3d_tris.mesh = (uint8_t)id;
+        c->u.g3d_tris.first = (uint16_t)rr(0, g_mm[id].tris - n);
+        c->u.g3d_tris.count = (uint8_t)n;
+        for (int k = 0; k < n; k++) {
+            haltz_gpu_3d_triangle_t *t = &c->u.g3d_tris.t[k];
+            int vmax = g_mm[id].verts - 1;
+            t->a = (uint16_t)rr(0, vmax);
+            t->b = (uint16_t)rr(0, vmax);
+            t->c = (uint16_t)rr(0, vmax);
+            t->material = (uint8_t)rr(0, HALTZ_GPU_3D_MATERIALS - 1);
+            for (int j = 0; j < 6; j++) {
+                t->uv[j] = (uint8_t)rnd();
+            }
+        }
+        break;
+    }
+    case 10:
+        c->type = HALTZ_MSG_GPU_3D_OBJECT;
+        c->u.g3d_object = (haltz_gpu_3d_object_t){
+            (uint8_t)rr(0, HALTZ_GPU_3D_OBJECTS - 1), (uint8_t)rr(0, HALTZ_GPU_3D_MESHES - 1),
+            (uint8_t)((rnd() & 1) ? HALTZ_GPU_3D_OBJ_VISIBLE : 0), rnd_coord(), rnd_coord(),
+            rnd_coord(), (uint16_t)rnd(), (uint16_t)rnd(), (uint16_t)rnd(), (uint16_t)rr(1, 2048)};
+        break;
+    default:
+        if (rr(0, 9) == 0) {
+            c->type = HALTZ_MSG_GPU_3D_RESET;
+            mesh_model_reset();
+        } else {
+            c->type = HALTZ_MSG_GPU_LAYERS;
+            c->u.layers.mask = (uint8_t)(rnd() & HALTZ_GPU_LAYERS_ALL);
+        }
+        break;
+    }
+}
+
 /* ---- replay through the wire ------------------------------------------------------------- */
 
 typedef struct {
@@ -267,6 +430,33 @@ static int states_equal(const gpu_state_t *a, const gpu_state_t *b, int verbose)
     SAME(scroll_y);
     SAME(sprites);
     SAME(bitmap);
+    SAME(g3d.viewport);
+    SAME(g3d.camera);
+    SAME(g3d.light);
+    SAME(g3d.materials);
+    SAME(g3d.objects);
+    SAME(g3d.verts_used);
+    SAME(g3d.tris_used);
+    /* Meshes: same places and sizes, same contents within their sizes. The extent may only
+     * shrink (it becomes the extent of the vertices held now). gen always differs. */
+    for (int i = 0; i < HALTZ_GPU_3D_MESHES; i++) {
+        const gpu_3d_mesh_t *ma = &a->g3d.meshes[i], *mb = &b->g3d.meshes[i];
+        int same = ma->verts == mb->verts && ma->tris == mb->tris && mb->extent <= ma->extent;
+        if (same && ma->verts != 0) {
+            same = ma->vert0 == mb->vert0 && ma->tri0 == mb->tri0 &&
+                   ma->vert_room == mb->vert_room && ma->tri_room == mb->tri_room &&
+                   memcmp(&a->g3d.vert_pool[ma->vert0], &b->g3d.vert_pool[mb->vert0],
+                          ma->verts * sizeof(a->g3d.vert_pool[0])) == 0 &&
+                   memcmp(&a->g3d.tri_pool[ma->tri0], &b->g3d.tri_pool[mb->tri0],
+                          ma->tris * sizeof(a->g3d.tri_pool[0])) == 0;
+        }
+        if (!same) {
+            if (verbose) {
+                printf("  differs: g3d.meshes[%d]\n", i);
+            }
+            ok = 0;
+        }
+    }
     return ok;
 #undef SAME
 }
@@ -372,6 +562,38 @@ static void test_random_pictures(void) {
            pictures, failed, (unsigned)(total_bytes / (size_t)pictures), (unsigned)max_bytes);
 }
 
+static void test_random_3d(void) {
+    const int pictures = 300;
+    size_t total_bytes = 0, max_bytes = 0;
+    int failed = 0;
+    for (int p = 0; p < pictures; p++) {
+        gpu_state_init(&g_a);
+        mesh_model_reset();
+        int n = rr(1, (p % 10 == 0) ? 3000 : 150);
+        for (int i = 0; i < n; i++) {
+            random_3d_cmd(&g_cmd);
+            uint8_t buf[HALTZ_MAX_PAYLOAD];
+            size_t len;
+            CHECK(haltz_gpu_cmd_pack(&g_cmd, buf, sizeof(buf), &len) == HALTZ_OK);
+            CHECK(gpu_state_check(&g_a, &g_cmd) == HALTZ_OK);
+            gpu_state_apply(&g_a, &g_cmd);
+        }
+        sink_t s = replay_into_b();
+        CHECK(s.bad == 0);
+        if (!states_equal(&g_a, &g_b, failed < 3)) {
+            if (failed < 3) {
+                printf("  3D picture %d (%d commands) not reproduced\n", p, n);
+            }
+            failed++;
+        }
+        total_bytes += s.bytes;
+        max_bytes = s.bytes > max_bytes ? s.bytes : max_bytes;
+    }
+    CHECK(failed == 0);
+    printf("  %d 3D pictures, %d not reproduced; replay %u bytes on average, %u at most\n",
+           pictures, failed, (unsigned)(total_bytes / (size_t)pictures), (unsigned)max_bytes);
+}
+
 int main(void) {
     struct {
         const char *name;
@@ -380,6 +602,7 @@ int main(void) {
         {"replay of the default picture is empty", test_default_picture},
         {"replay sizes of known pictures", test_known_sizes},
         {"random pictures are reproduced exactly", test_random_pictures},
+        {"random 3D pictures are reproduced", test_random_3d},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         int before = g_fails;

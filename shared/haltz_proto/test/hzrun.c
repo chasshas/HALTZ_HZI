@@ -83,6 +83,10 @@ static haltz_vm_sys_result_t host_sys(haltz_vm_t *vm, uint8_t num, void *user) {
         r[0] = (uint16_t)(h->rng >> 16);
         return HALTZ_VM_SYS_OK;
     case HALTZ_SYS_SLEEP_MS: h->sleep_ms += r[0]; return HALTZ_VM_SYS_YIELD;
+    case HALTZ_SYS_SINCOS:
+        r[1] = (uint16_t)haltz_vm_cos16(r[0]);
+        r[0] = (uint16_t)haltz_vm_sin16(r[0]);
+        return HALTZ_VM_SYS_OK;
     case HALTZ_SYS_PUTC: putchar(r[0] & 0xFF); return HALTZ_VM_SYS_OK;
     case HALTZ_SYS_PRINT:
         for (uint32_t a = r[0], n = 0; a < HALTZ_VM_MEM_SIZE && n < HALTZ_VM_PRINT_MAX; a++, n++) {

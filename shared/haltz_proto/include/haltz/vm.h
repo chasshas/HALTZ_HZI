@@ -144,6 +144,13 @@ static inline int haltz_vm_buf_ok(uint16_t addr, uint32_t len) {
     return (uint32_t)addr + len <= HALTZ_VM_MEM_SIZE;
 }
 
+/* The SINCOS system call, the same on every host (integers only, so runs repeat exactly):
+ * sine of a binary angle (65536 = one turn) times 16384, within 1 of the exact value. */
+int16_t haltz_vm_sin16(uint16_t angle);
+static inline int16_t haltz_vm_cos16(uint16_t angle) {
+    return haltz_vm_sin16((uint16_t)(angle + 16384u));
+}
+
 /* Instruction facts. form/len of an undefined opcode: NONE / 0. */
 haltz_vm_form_t haltz_vm_op_form(uint8_t opcode);
 unsigned haltz_vm_op_len(uint8_t opcode);

@@ -102,7 +102,7 @@ def run(hzrun, image, *args):
 
 def test_examples(hzrun):
     with tempfile.TemporaryDirectory() as d:
-        for name in ("hello", "echo", "spin", "play"):
+        for name in ("hello", "echo", "spin", "play", "cube3d"):
             check(hzasm.main([str(EXAMPLES / f"{name}.s"), "-o", f"{d}/{name}.hzp"]) == 0,
                   f"{name}.s assembles")
         r = run(hzrun, f"{d}/hello.hzp")
@@ -119,6 +119,11 @@ def test_examples(hzrun):
               f"spin reports twice in 11 M instructions: {r.stdout!r}")
         r = run(hzrun, f"{d}/play.hzp", "-k", "hi\x1b", "-n", "100000")
         check(r.returncode == 0 and r.stdout.endswith("\n\nhi\nBYE\n"), f"play: {r.stdout!r}")
+        # CUBE3D loads its meshes, runs frames and quits on Esc (video calls answer OK here;
+        # hzsim's test draws it).
+        r = run(hzrun, f"{d}/cube3d.hzp", "-k", "\x1b", "-n", "200000")
+        check(r.returncode == 0 and r.stdout.startswith("CUBE3D") and "refused" not in r.stdout,
+              f"cube3d: {r.stdout!r}")
         # The instruction limit stops a program.
         r = run(hzrun, f"{d}/echo.hzp", "-n", "50")
         check(r.returncode == 4, "-n stops the run (status 4)")
