@@ -155,6 +155,13 @@ cmake -S firmware/cpu-s3/test -B build-cpu-test && cmake --build build-cpu-test
 ./build-cpu-test/cpu_io_tests
 ```
 
+Cartridges (RC522 on SPI host B, MIFARE Classic 1K; `docs/vm-v1.md` sections 7, 8 and 11):
+the bring-up screen starts the reader and prints its chip version. `u` reads the card in the
+slot (UID, title, type, CRC) and runs a CODE program, which then gets the card's save area;
+`w` twice writes the built-in HELLO to the card (the burner, for testing). Cards keep their
+transport key FF FF FF FF FF FF for now. `./build-cpu-test/cpu_cart_tests` checks the MIFARE
+and cartridge code against a simulated card.
+
 **gpu-pico** (Pico SDK 2.3.1, board `pico2_w`, platform `rp2350-arm-s`): open the
 `gpu-pico` folder with the Raspberry Pi Pico extension and press *Compile*, or from a shell:
 

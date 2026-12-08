@@ -44,6 +44,8 @@ typedef enum { CMD_RUN, CMD_HALT, CMD_CONTINUE, CMD_STEP, CMD_END } cmd_type_t;
 typedef struct {
     uint8_t type;
     const uint8_t *image; /* CMD_RUN */
+    bool from_card;       /* CMD_RUN: the image came from this card (save area usable) */
+    mifare_card_t card;
     size_t len;
 } vm_cmd_t;
 
@@ -208,7 +210,7 @@ static void leave_running(void) {
     }
 }
 
-static void begin(const uint8_t *image, size_t len) {
+static void begin(const uint8_t *image, size_t len, const mifare_card_t *card) {
     haltz_cart_header_t h;
     if (haltz_cart_check(image, image + HALTZ_CART_HEADER_LEN, len - HALTZ_CART_HEADER_LEN,
                          &h) != HALTZ_OK) {
@@ -222,6 +224,11 @@ static void begin(const uint8_t *image, size_t len) {
     s_host.frames = 0;
     s_host.cart_type = h.type;
     s_host.save_size = 0; /* built-in program: no card */
+    memset(&s_host.card, 0, sizeof s_host.card);
+    if (card != NULL) { /* from a card: its save area belongs to the program */
+        s_host.save_size = HALTZ_CART_SAVE_LEN;
+        s_host.card = *card;
+    }
     s_run_us = 0;
     s_mon_shown = false;
     gpu_init_picture(); /* the program starts on a clean screen */
@@ -281,7 +288,7 @@ static void handle_cmd(const vm_cmd_t *c) {
     switch (c->type) {
     case CMD_RUN:
         if (s_state == VM_IDLE) {
-            begin(c->image, c->len);
+            begin(c->image, c->len, c->from_card ? &c->card : NULL);
         }
         break;
     case CMD_HALT:
@@ -407,7 +414,7 @@ esp_err_t vm_start(void) {
     return ESP_OK;
 }
 
-haltz_err_t vm_run_image(const uint8_t *image, size_t len) {
+static haltz_err_t run(const uint8_t *image, size_t len, const mifare_card_t *card) {
     if (s_cmds == NULL || image == NULL) {
         return HALTZ_ERR_ARG;
     }
@@ -428,12 +435,23 @@ haltz_err_t vm_run_image(const uint8_t *image, size_t len) {
     }
     s_active = true;
     s_halt_source = "request";
-    vm_cmd_t c = {.type = CMD_RUN, .image = image, .len = len};
+    vm_cmd_t c = {.type = CMD_RUN, .image = image, .len = len, .from_card = card != NULL};
+    if (card != NULL) {
+        c.card = *card;
+    }
     if (xQueueSend(s_cmds, &c, pdMS_TO_TICKS(100)) != pdTRUE) {
         s_active = false;
         return HALTZ_ERR_BUSY;
     }
     return HALTZ_OK;
+}
+
+haltz_err_t vm_run_image(const uint8_t *image, size_t len) {
+    return run(image, len, NULL);
+}
+
+haltz_err_t vm_run_card(const uint8_t *image, size_t len, const mifare_card_t *card) {
+    return card == NULL ? HALTZ_ERR_ARG : run(image, len, card);
 }
 
 bool vm_active(void) {

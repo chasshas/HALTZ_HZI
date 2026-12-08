@@ -27,6 +27,7 @@
 #include "esp_err.h"
 #include "haltz/proto.h"
 #include "io_keys.h"
+#include "mifare.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -45,6 +46,9 @@ esp_err_t vm_start(void);
  * valid while the program runs. HALTZ_ERR_BUSY: a program is active; HALTZ_ERR_BAD_VALUE /
  * BAD_CRC / BAD_LEN / VERSION: not a runnable image. */
 haltz_err_t vm_run_image(const uint8_t *image, size_t len);
+/* The same for an image read from card: the program gets the card's 96-byte save area
+ * (SAVE_READ / SAVE_WRITE, only while that card is in the slot). */
+haltz_err_t vm_run_card(const uint8_t *image, size_t len, const mifare_card_t *card);
 
 /* True from vm_run_image() until the program has ended and the VM let go of the screen. */
 bool vm_active(void);

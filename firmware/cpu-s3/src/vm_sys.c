@@ -12,6 +12,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "cart_slot.h"
 #include "gpu.h"
 #include "haltz/cart.h"
 #include "io.h"
@@ -325,10 +326,22 @@ haltz_vm_sys_result_t vm_sys_call(haltz_vm_t *vm, uint8_t num, void *user) {
         R(0) = fits_u8(R(0)) && key_held((uint8_t)R(0)) ? 1 : 0;
         return HALTZ_VM_SYS_OK;
 
-    /* ---- cartridge save area: no card driver yet ---- */
+    /* ---- cartridge save area: the card the program came from (cart_slot.c) ---- */
     case HALTZ_SYS_SAVE_READ:
-    case HALTZ_SYS_SAVE_WRITE:
-        return done(vm, HALTZ_ERR_BUSY);
+    case HALTZ_SYS_SAVE_WRITE: {
+        uint16_t off = R(0), addr = R(1), n = R(2);
+        if (h->save_size == 0) {
+            return done(vm, HALTZ_ERR_BUSY); /* not started from a card */
+        }
+        if ((uint32_t)off + n > h->save_size || !haltz_vm_buf_ok(addr, n)) {
+            return done(vm, HALTZ_ERR_BAD_VALUE);
+        }
+        if (num == HALTZ_SYS_SAVE_READ) {
+            return done(vm, cart_slot_save_read(&h->card, off, &vm->mem[addr], n));
+        }
+        R(0) = (uint16_t)cart_slot_save_write(&h->card, off, &vm->mem[addr], n);
+        return HALTZ_VM_SYS_YIELD; /* a card write takes tens of milliseconds */
+    }
     case HALTZ_SYS_CART_INFO:
         R(0) = h->cart_type;
         R(1) = h->save_size;
