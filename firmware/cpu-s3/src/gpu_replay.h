@@ -3,8 +3,13 @@
  *
  * After a GPU reset the driver sends GPU_INIT and then these commands; applied to a fresh
  * GPU_INIT state they give the same picture again (palette, font, layers, text, cursor,
- * patterns, tile map, scroll, sprites, bitmap). Only what differs from the GPU_INIT defaults
- * is sent, so a text-only screen costs a few hundred bytes.
+ * patterns, tile map, scroll, sprites, bitmap, 3D layer). Only what differs from the GPU_INIT
+ * defaults is sent, so a text-only screen costs a few hundred bytes.
+ *
+ * 3D meshes are defined again in their allocation order (and at their reserved size first,
+ * if a redefinition left room), so they land at the same places in the pools. Two things
+ * may differ from the original and don't change the picture: a mesh's extent (it becomes the
+ * extent of the vertices it holds now) and pool entries past a mesh's size.
  *
  * Portable C (no ESP-IDF): the PC test in firmware/cpu-s3/test checks it on random pictures.
  */

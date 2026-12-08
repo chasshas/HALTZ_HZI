@@ -875,6 +875,13 @@ static haltz_err_t submit(const haltz_gpu_cmd_t *cmd) {
         return HALTZ_ERR_BUSY; /* gpu_start() not called */
     }
     lock();
+    /* Errors that depend on the picture (3D: a full mesh pool, an undefined mesh): the GPU
+     * would refuse the command, so it is neither applied nor sent. */
+    err = gpu_state_check(s_shadow, cmd);
+    if (err != HALTZ_OK) {
+        unlock();
+        return err;
+    }
     if (cmd->type == HALTZ_MSG_GPU_BACKLIGHT) {
         s_backlight = cmd->u.backlight.level;
     } else {

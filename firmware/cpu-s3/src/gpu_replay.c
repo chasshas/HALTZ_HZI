@@ -194,6 +194,106 @@ static void replay_bitmap(const gpu_state_t *s, const out_t *o) {
     }
 }
 
+static bool material_default(const haltz_gpu_3d_material_t *m, int i) {
+    return m->id == i && m->kind_flags == HALTZ_GPU_3D_KIND_FLAT &&
+           m->colour == HALTZ_GPU_3D_DEF_COLOUR && m->shades == HALTZ_GPU_3D_DEF_SHADES &&
+           m->pattern == 0 && m->tex_size == 0;
+}
+
+static bool object_default(const haltz_gpu_3d_object_t *b, int i) {
+    return b->id == i && b->mesh == 0 && b->flags == 0 && b->x == 0 && b->y == 0 &&
+           b->z == 0 && b->yaw == 0 && b->pitch == 0 && b->roll == 0 &&
+           b->scale == HALTZ_GPU_3D_SCALE_ONE;
+}
+
+static void replay_3d_meshes(const gpu_3d_state_t *g, const out_t *o) {
+    haltz_gpu_cmd_t *c = o->c;
+    /* Allocation order = order of vert0 (both pools are filled at the same GPU_3D_MESH). */
+    bool done[HALTZ_GPU_3D_MESHES] = {false};
+    for (;;) {
+        int next = -1;
+        for (int i = 0; i < HALTZ_GPU_3D_MESHES; i++) {
+            if (!done[i] && g->meshes[i].verts != 0 &&
+                (next < 0 || g->meshes[i].vert0 < g->meshes[next].vert0)) {
+                next = i;
+            }
+        }
+        if (next < 0) {
+            return;
+        }
+        done[next] = true;
+        const gpu_3d_mesh_t *m = &g->meshes[next];
+        c->type = HALTZ_MSG_GPU_3D_MESH;
+        if (m->vert_room != m->verts || m->tri_room != m->tris) {
+            c->u.g3d_mesh = (haltz_gpu_3d_mesh_t){(uint8_t)next, m->vert_room, m->tri_room};
+            put(o);
+        }
+        c->u.g3d_mesh = (haltz_gpu_3d_mesh_t){(uint8_t)next, m->verts, m->tris};
+        put(o);
+        for (int k = 0; k < m->verts; k += HALTZ_GPU_3D_VERTS_MAX) {
+            int n = mini(HALTZ_GPU_3D_VERTS_MAX, m->verts - k);
+            c->type = HALTZ_MSG_GPU_3D_VERTS;
+            c->u.g3d_verts.mesh = (uint8_t)next;
+            c->u.g3d_verts.first = (uint16_t)k;
+            c->u.g3d_verts.count = (uint8_t)n;
+            memcpy(c->u.g3d_verts.v, &g->vert_pool[m->vert0 + k], (size_t)n * sizeof(c->u.g3d_verts.v[0]));
+            put(o);
+        }
+        for (int k = 0; k < m->tris; k += HALTZ_GPU_3D_TRIS_MAX) {
+            int n = mini(HALTZ_GPU_3D_TRIS_MAX, m->tris - k);
+            c->type = HALTZ_MSG_GPU_3D_TRIS;
+            c->u.g3d_tris.mesh = (uint8_t)next;
+            c->u.g3d_tris.first = (uint16_t)k;
+            c->u.g3d_tris.count = (uint8_t)n;
+            memcpy(c->u.g3d_tris.t, &g->tri_pool[m->tri0 + k], (size_t)n * sizeof(c->u.g3d_tris.t[0]));
+            put(o);
+        }
+    }
+}
+
+static void replay_3d(const gpu_state_t *s, const out_t *o) {
+    const gpu_3d_state_t *g = &s->g3d;
+    haltz_gpu_cmd_t *c = o->c;
+    const haltz_gpu_3d_viewport_t *v = &g->viewport;
+    if (v->x != 0 || v->y != 0 || v->w != HALTZ_GPU_SCREEN_W || v->h != HALTZ_GPU_SCREEN_H) {
+        c->type = HALTZ_MSG_GPU_3D_VIEWPORT;
+        c->u.g3d_viewport = *v;
+        put(o);
+    }
+    const haltz_gpu_3d_camera_t *cam = &g->camera;
+    if (cam->x != 0 || cam->y != 0 || cam->z != 0 || cam->yaw != 0 || cam->pitch != 0 ||
+        cam->roll != 0 || cam->fov != HALTZ_GPU_3D_DEF_FOV ||
+        cam->near != HALTZ_GPU_3D_DEF_NEAR || cam->far != HALTZ_GPU_3D_DEF_FAR) {
+        c->type = HALTZ_MSG_GPU_3D_CAMERA;
+        c->u.g3d_camera = *cam;
+        put(o);
+    }
+    const haltz_gpu_3d_light_t *l = &g->light;
+    if (l->yaw != HALTZ_GPU_3D_DEF_LIGHT_YAW || l->pitch != HALTZ_GPU_3D_DEF_LIGHT_PITCH ||
+        l->ambient != HALTZ_GPU_3D_DEF_AMBIENT || l->diffuse != HALTZ_GPU_3D_DEF_DIFFUSE) {
+        c->type = HALTZ_MSG_GPU_3D_LIGHT;
+        c->u.g3d_light = *l;
+        put(o);
+    }
+    for (int i = 0; i < HALTZ_GPU_3D_MATERIALS; i++) {
+        if (!material_default(&g->materials[i], i)) {
+            c->type = HALTZ_MSG_GPU_3D_MATERIAL;
+            c->u.g3d_material = g->materials[i];
+            c->u.g3d_material.id = (uint8_t)i;
+            put(o);
+        }
+    }
+    replay_3d_meshes(g, o);
+    for (int i = 0; i < HALTZ_GPU_3D_OBJECTS; i++) {
+        if (!object_default(&g->objects[i], i)) {
+            c->type = HALTZ_MSG_GPU_3D_OBJECT;
+            c->u.g3d_object = g->objects[i];
+            c->u.g3d_object.id = (uint8_t)i;
+            put(o);
+        }
+    }
+}
+
 void gpu_replay(const gpu_state_t *s, haltz_gpu_cmd_t *scratch, gpu_replay_emit_fn emit,
                 void *ctx) {
     out_t o = {scratch, emit, ctx};
@@ -201,4 +301,5 @@ void gpu_replay(const gpu_state_t *s, haltz_gpu_cmd_t *scratch, gpu_replay_emit_
     replay_text(s, &o);
     replay_tiles_sprites(s, &o);
     replay_bitmap(s, &o);
+    replay_3d(s, &o);
 }

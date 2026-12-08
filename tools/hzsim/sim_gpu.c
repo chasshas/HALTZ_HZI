@@ -62,6 +62,12 @@ haltz_err_t gpu_cmd(const haltz_gpu_cmd_t *cmd) {
                 haltz_msg_name(cmd->type), (int)err);
         return HALTZ_OK; /* the S3 driver wouldn't know either (a NAK only counts) */
     }
+    /* The S3 driver checks against its shadow and refuses what the GPU would refuse. */
+    err = gpu_state_check(&s_pic, &rx);
+    if (err != HALTZ_OK) {
+        pthread_mutex_unlock(&s_lock);
+        return err;
+    }
     if (rx.type == HALTZ_MSG_GPU_BACKLIGHT) {
         s_backlight = rx.u.backlight.level;
     } else {

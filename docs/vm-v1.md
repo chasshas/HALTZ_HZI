@@ -1,6 +1,7 @@
 # HALTZ VM v1 (provisional)
 
-Status: draft, rev 2, 2026-11-22.
+Status: draft, rev 3, 2026-12-08.
+Rev 3: SINCOS (0x05) and the 3D layer calls G3D_* (0x34-0x3C, docs/gpu-hdmi-3d-v1.md section 7).
 Rev 2: S3 side written (section 11). Goes with architecture-v1.md (CPU and Cartridges sections), gpu-protocol-v1.md and io-protocol-v1.md.
 Covers the HALTZ virtual CPU that runs programs on the S3: the machine, the instruction set and its encoding, the system calls, how a program is stopped and inspected, the program image and cartridge formats, and the assembler and PC tools.
 The single sources of truth are in `shared/haltz_proto/include/haltz/`: `vm_opcodes.def` (instructions), `vm_syscalls.def` (system calls) and `cart.h` (image header, card layout). The interpreter is `shared/haltz_proto/src/vm.c`. This document explains them.
@@ -208,6 +209,7 @@ Numbers: video calls use the GPU message IDs and sound/LED calls the I/O message
 | 0x02 | TIME_MS | - | low, high | ms since the program started, 32 bits |
 | 0x03 | RANDOM | - | value | 16 random bits (S3 hardware RNG) |
 | 0x04 | SLEEP_MS | ms | - | waits. Yields |
+| 0x05 | SINCOS | angle | sin, cos | 16384 x sine and cosine of a binary angle (65536 = one turn, so 16384 = 90 degrees), signed, each within 1 of the exact value. Integers only (`haltz_vm_sin16()` in vm.c), so every host gives the same numbers. For moving along a heading: dx = speed x cos / 16384 |
 
 **Console** (the text layer used as a 40 x 30 terminal, the kernel's console engine `con_term.c`)
 | No | Call | Arguments | Does |
@@ -242,6 +244,21 @@ The console and the TEXT_* calls write to the same text layer; mixing them is al
 | 0x31 | BMP_FILL | x, y, w, h, colour |
 | 0x32 | BMP_LINE | x0, y0, x1, y1, colour |
 | 0x33 | BMP_COPY | sx, sy, w, h, dx, dy |
+
+**3D layer** (the GPU_3D_* messages of docs/gpu-hdmi-3d-v1.md section 6, same numbers, values and rules; layer bit 0x10 of LAYERS turns it on; all return r0 = error)
+| No | Call | Arguments |
+|---|---|---|
+| 0x34 | G3D_RESET | - (frees every mesh, 3D defaults) |
+| 0x35 | G3D_VIEWPORT | x, y, w, h |
+| 0x36 | G3D_CAMERA | addr: a 17-byte record laid out like the message (x, y, z i16; yaw, pitch, roll u16; fov u8; near, far u16; little-endian, no padding) |
+| 0x37 | G3D_LIGHT | yaw, pitch, ambient, diffuse |
+| 0x38 | G3D_MATERIAL | id, kind_flags, colour, shades, pattern, tex_size |
+| 0x39 | G3D_MESH | id, vertices, triangles |
+| 0x3A | G3D_VERTS | mesh, first, addr, n (n vertices of 9 bytes: x, y, z i16, nx, ny, nz i8) |
+| 0x3B | G3D_TRIS | mesh, first, addr, n (n triangles of 13 bytes: a, b, c u16, material u8, ua, va, ub, vb, uc, vc u8) |
+| 0x3C | G3D_OBJECT | addr: a 17-byte record laid out like the message (id, mesh, flags u8; x, y, z i16; yaw, pitch, roll, scale u16) |
+
+CAMERA and OBJECT have more fields than the six argument registers, so they take the address of a record in the program's memory. A game keeps one record per object, changes x, y, z and yaw in place, and calls G3D_OBJECT with its address each frame. VERTS and TRIS are split into as many messages as needed and stop at the first one refused. Errors that depend on what the GPU holds (a full mesh pool: 2 NO_SPACE; an undefined mesh or a corner past the mesh's vertices: 8 BAD_VALUE) are found in the S3's shadow copy, so nothing is sent then. `tools/gen_mesh.py` turns a Wavefront .obj into the vertex and triangle tables.
 
 Long buffers are split into several GPU messages by the S3 driver, as for the kernel's own drawing. Sprite 63 is the pointer by kernel convention; a program may take it.
 

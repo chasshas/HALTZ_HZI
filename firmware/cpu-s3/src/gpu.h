@@ -142,6 +142,25 @@ haltz_err_t gpu_bmp_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t
 haltz_err_t gpu_bmp_copy(uint16_t sx, uint16_t sy, uint16_t w, uint16_t h, int16_t dx,
                          int16_t dy);
 
+/* ---- 3D layer (docs/gpu-hdmi-3d-v1.md section 6) ----------------------------------------- */
+/* Same rules as the messages. Errors that depend on the GPU's 3D state (a full mesh pool, a
+ * mesh that isn't defined, a corner past the mesh's vertices) are found in the shadow: the
+ * command is not sent and the call returns the error (NO_SPACE or BAD_VALUE). */
+
+haltz_err_t gpu3d_reset(void); /* GPU_3D_RESET: frees every mesh, 3D defaults */
+haltz_err_t gpu3d_viewport(uint16_t x, uint16_t y, uint16_t w, uint16_t h);
+haltz_err_t gpu3d_camera(const haltz_gpu_3d_camera_t *camera);
+haltz_err_t gpu3d_light(const haltz_gpu_3d_light_t *light);
+haltz_err_t gpu3d_material(const haltz_gpu_3d_material_t *material);
+haltz_err_t gpu3d_mesh(uint8_t id, uint16_t verts, uint16_t tris);
+/* n vertices / triangles from entry first, split into as many messages as needed. */
+haltz_err_t gpu3d_verts(uint8_t mesh, uint16_t first, const haltz_gpu_3d_vertex_t *v, size_t n);
+haltz_err_t gpu3d_tris(uint8_t mesh, uint16_t first, const haltz_gpu_3d_triangle_t *t, size_t n);
+haltz_err_t gpu3d_object(const haltz_gpu_3d_object_t *object);
+/* A whole mesh: GPU_3D_MESH, then all its vertices and triangles. */
+haltz_err_t gpu3d_load_mesh(uint8_t id, const haltz_gpu_3d_vertex_t *v, size_t nv,
+                            const haltz_gpu_3d_triangle_t *t, size_t nt);
+
 #ifdef __cplusplus
 }
 #endif
