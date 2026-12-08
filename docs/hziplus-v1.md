@@ -1,7 +1,11 @@
 # HZI+ v1: the exhibition build of HALTZ (proposal)
 
-Status: draft, rev 1, 2026-12-09. Section 2 (no cartridges) is built and runs in hzsim; the rest is a
-proposal. Pins and circuits: wiring-plus-v1.md.
+Status: draft, rev 2, 2026-12-09. Built (PC tests and hzsim pass, not yet run on the boards):
+section 2 (no cartridges) and the module knobs of section 5 with protocol v5's SPEED. The rest is a
+proposal.
+Rev 2: the keyboard board is Pico 2 W #2. The GPU knob caps the frame rate (it doesn't slow single
+commands: the GPU answers status requests in its command stream, so slowing commands would stall
+them). SPEED carries a step time (interval_ms), and the S3 adds it to its deadlines. Pins and circuits: wiring-plus-v1.md.
 Decided 2026-12-09: HALTZ goes on show. The exhibition version is called **HZI+**. It keeps the
 four boards and the protocol rules, and adds what a visitor needs to *see* the computer work:
 1. No cartridges: every program is built into the S3's flash.
@@ -17,7 +21,7 @@ Decisions taken with the user:
   original) still builds and runs unchanged; HZI+ is a build variant, not a fork.
 - Keypads on hand: two tact-switch modules and one membrane pad, all plain 8-pin 4x4 matrices
   without diodes, plus about 20 loose tact switches.
-- Keyboard controller board: not decided. Recommended: Pico 2 W #2 (section 4).
+- Keyboard controller board: **Pico 2 W #2** (decided 2026-12-09, section 4).
 
 ## 0. Feasibility in short
 | Change | Verdict | Why |
@@ -66,7 +70,7 @@ Built 2026-12-09 (runs in hzsim; not yet run on the board).
 | CPU | ESP32-S3 | power button, CPU speed knob, bus speed knob, front panel (8 LEDs), STEP button, RUN/HALT LED |
 | GPU | Pico 2 W #1 | TFT, HDMI out, GPU speed knob |
 | I/O | ESP32 DevKit V1 | thumbstick, knob (stays a program input), RGB LED, two buzzers, I/O speed knob |
-| Keyboard | Pico 2 W #2 (recommended) | three key pads, loose keys, scan speed knob |
+| Keyboard | Pico 2 W #2 | three key pads, loose keys, scan speed knob |
 - Each module sits on its own base plate with a printed label. Links between modules are cables
   with keyed connectors; every cable carries GND (wiring-v1 rule 2 still holds: all grounds joined).
 - A **link bar** sits in the middle of each cable: a strip of perfboard with one LED and resistor
@@ -76,11 +80,11 @@ Built 2026-12-09 (runs in hzsim; not yet run on the board).
 
 ## 4. Keyboard module
 ### Board
-Recommended: **Pico 2 W #2**. 3.3 V logic, 26 GPIOs, 3 ADC inputs, Pico SDK already in the repo.
+**Pico 2 W #2** (decided 2026-12-09). 3.3 V logic, 26 GPIOs, 3 ADC inputs, Pico SDK already in the repo.
 At the exhibition it isn't needed as a debug probe; during development Pico #1 can be flashed by
-UF2 as now. Fallback: the Arduino UNO (20 pins: 16 for the matrix leaves room for only two loose
+UF2 as now. (Considered: the Arduino UNO (20 pins: 16 for the matrix leaves room for only two loose
 keys, and its 5 V TX needs a 1 k / 2 k divider into the ESP32). The WEMOS D1 R1 (ESP8266) and
-micro:bit don't have enough easy pins.
+micro:bit don't have enough easy pins.)
 
 ### Matrix
 - The three pads become one matrix of **4 rows x 12 columns**: each pad's row pins are joined
@@ -127,16 +131,28 @@ input, read as 0-255 with the same smoothing as the existing knob. Curves are lo
 | Knob | Read by | What it slows | Range |
 |---|---|---|---|
 | CPU | S3 | VM instructions per second | 0-7: paused (STEP runs one instruction); then 1 to 100 000 ips; 248-255: full speed |
-| GPU | Pico #1 | GPU commands executed per second | 0-7: 1 per 2 s; then 0.5 to 20 000 per s; 248-255: full speed |
-| I/O | ESP32 | input sampling and event rate, tune tempo, LED effect speed | 0.1x to 1x |
+| GPU | Pico #1 | frames per second (each PRESENT is held until its time) | 0-7: 0.5 fps; then 0.5 to 60 fps; 248-255: no cap |
+| I/O | ESP32 | input sampling (stick, knob, buttons), tune tempo, LED pattern speed | 2 % to 100 %: input every 500 ms to 10 ms, tunes at 1/10 to 1x |
 | Keyboard | keyboard | column steps per second | 2 to 2 000 per s (full: one whole scan per 6 ms) |
 | Bus | S3 | bit rate of the GPU, I/O and keyboard links | see below |
 The original knob on the I/O board (GPIO36) keeps its job as a program input (paddle, volume).
+All boards turn knob positions into speeds with one function, `haltz_knob_curve()`
+(`shared/haltz_proto/include/haltz/speed.h`): 0-7 bottom, 8-247 geometric, 248-255 full.
+
+Built (2026-12-09), plus builds only (the original builds don't read the knob pins):
+| Board | Code | PC test |
+|---|---|---|
+| S3 | `vm_pace.c` (VM pacing), `panel.c` (knobs on GPIO1/2, 8 LEDs, STEP on GPIO41), `vm_task.c` | `cpu_pace_tests`, hzsim (`-c N`, F5/F6, F7) |
+| S3 | `gpu.c`: deadlines + the GPU's interval_ms; `gpu.c`, `io.c`: SPEED in the stats | |
+| Pico #1 | `gpu_speed.c` (cap, announce), `main.c` (knob on GP28, held PRESENT); CMake `-DHALTZ_PLUS=ON` | `gpu_speed_tests` |
+| I/O | `io_speed.c` (sample time, tempo), `io_link.c`, `io_fx.c` (slowed clock), `io_input.c` (knob on GPIO39); env `esp32dev_plus` | `io_speed_tests` |
 
 What a visitor sees:
 - CPU slow: the front panel counts through the program; the screen updates one draw at a time.
-- GPU slow: its receive ring fills, **BUSY lights up and the CPU waits**: flow control you can see.
-  Sound and keys still work, because they don't go through the GPU.
+- GPU slow: the picture changes a few times a second or less, and **the CPU waits for each frame**
+  (its next PRESENT waits for the last one's FRAME pulse). A program that draws a lot between frames
+  also fills the GPU's receive ring: BUSY lights up. Sound and keys still work, because they don't
+  go through the GPU.
 - I/O slow: the stick lags, tunes play slower.
 - Keyboard slow: the column LEDs walk across the matrix; pressing a key lights its row only when
   the scan reaches its column.
@@ -159,23 +175,32 @@ What a visitor sees:
 2. **Fallback**: a link always comes up at FAST (HELLO, handshake, replay). If no good frame
    arrives for max(3 s, 4 x the longest frame time at the new rate), both ends go back to FAST on
    their own, and the S3 starts a new handshake.
-3. `SPEED` (0x05, peer -> S3, 4 bytes: `knob` u8, `flags` u8 (bit 0 = paused), `work_per_s` u16
-   with 0 = paused, 0xFFFF = full speed). Sent when the knob moves and with every STATUS.
-4. **Health deadlines scale.** The S3 keeps each check, but the deadline becomes
-   `base x slow_factor + time to send the longest expected frame at the current bit rate`, where
-   `slow_factor` comes from the peer's SPEED. Housekeeping is never slowed: the GPU and I/O boards
-   answer STATUS_REQ and send STATUS outside the throttle, so only the bus rate delays them.
+3. `SPEED` (0x05, peer -> S3, 4 bytes: `knob` u8, `flags` u8 (bit 0 = paused), `interval_ms` u16:
+   the board's step time, one frame on the GPU, one input sample on the I/O board; 0 = full speed).
+   Sent when the knob changes the speed, and just before every GPU_STATUS / IO_STATUS. **Built.**
+   A board that slows down sends SPEED first and slows `HALTZ_SPEED_NOTICE_MS` (600 ms) later, so
+   the S3 knows in time; speeding up is at once. At boot (before the first PRESENT) it applies at
+   once: the S3 gets SPEED with the handshake's GPU_STATUS.
+4. **Health deadlines grow.** The S3 keeps each check, but adds the peer's interval_ms (and later
+   the time to send the longest expected frame at the current bit rate). **Built for the GPU:**
+   BUSY stuck, no GPU_STATUS, no FRAME after PRESENT and `gpu_present()`'s wait all get
+   + interval_ms. A held PRESENT also holds the GPU_STATUS_REQs behind it, which is why the STATUS
+   deadline grows too. The I/O board needs nothing: it sends IO_STATUS every 250 ms at any speed.
 5. **BUSY, FRAME and RESET are side wires**, not bus bits: they keep their timing at every bus
    rate. In VISIBLE mode the S3 relies on them for GPU health (BUSY stuck = scaled deadline;
    FRAME after PRESENT = scaled deadline) and sends STATUS_REQ only every 60 s.
 6. VISIBLE mode on the GPU link: poll transactions shrink from 64 to 4 bytes, and the S3 polls only
    when it expects an answer.
-7. `HALTZ_PROTO_VERSION` 4 -> 5. All boards are re-flashed together.
+7. `HALTZ_PROTO_VERSION` 4 -> 5 (**done**: SPEED, board id `HALTZ_BOARD_KBD` = 4; ID 0x04 kept for
+   LINK_RATE). All boards are re-flashed together; a v4 board still works with a v5 S3 (no SPEED:
+   full-speed deadlines), the S3 prints a version warning.
 
 ### Front panel (CPU module)
-- 8 LEDs show the low byte of the VM's PC (default; the S3 console can switch them to the opcode).
-- STEP button: with the CPU knob at "paused", each press runs one instruction (the monitor's
-  single step, vm-v1.md). RUN/HALT LED: green running, red halted (the S3 board's RGB LED).
+- 8 LEDs show the low byte of the VM's PC: every slice when the CPU knob slows the VM, every
+  20 ms at full speed. **Built** (opcode as an option: not yet).
+- STEP button: with the CPU knob at "paused", each press runs one instruction. **Built.** (Presses
+  while not paused are dropped.) RUN/HALT LED: green running, red halted (the S3 board's RGB LED;
+  not yet).
 
 ## 6. More for the exhibition
 In order of value:
@@ -196,6 +221,7 @@ Each step is tested on the PC first (hzsim, PC tests), then on the boards.
 1. Documents (this one, wiring-plus-v1.md).
 2. S3 plus build, launcher, NVS saves (hzsim shows the launcher).
 3. Module throttles and protocol v5 (SPEED, scaled deadlines), CPU knob, front panel, STEP.
+   **Done 2026-12-09.**
 4. Keyboard module: firmware (scanner and ghost check tested on the PC), keyboard link, I/O board
    merge.
 5. Bus knob: SLOW (hardware clock steps), then VISIBLE (bit-banged SPI, software UARTs), LINK_RATE
@@ -210,6 +236,6 @@ Each step is tested on the PC first (hzsim, PC tests), then on the boards.
   end without a link reset; BUS DEMO followed end to end at VISIBLE speed; one hour unattended.
 
 ## 9. Open questions
-1. Keyboard board: Pico 2 W #2 (recommended) or the Arduino UNO?
+1. (Answered: the keyboard board is Pico 2 W #2.)
 2. Bus knob as its own knob (recommended), or the CPU knob doing both?
 3. Front panel: PC low byte (default) or opcode?

@@ -18,8 +18,9 @@ extern "C" {
 
 /* Bump when the frame format or an existing message's layout changes, or a link gets a new
  * message set. v2: GPU link messages (docs/gpu-protocol-v1.md). v3: I/O link messages
- * (docs/io-protocol-v1.md). */
-#define HALTZ_PROTO_VERSION 4u
+ * (docs/io-protocol-v1.md). v4: GPU 3D layer (docs/gpu-hdmi-3d-v1.md). v5: SPEED, the
+ * boards' speed knobs (docs/hziplus-v1.md section 5). */
+#define HALTZ_PROTO_VERSION 5u
 
 #define HALTZ_SYNC           0xA5u
 #define HALTZ_MAX_PAYLOAD    255u /* LEN is a u8 */

@@ -7,10 +7,10 @@ idf_component_register(SRCS "main.c" "wiring_test.c"
                             "console.c" "con_term.c" "demo_scene.c"
                             "io.c" "io_cmds.c" "io_keys.c" "io_bringup.c"
                             "vm_task.c" "vm_sys.c" "vm_builtin.c" "save_nvs.c"
-                            "con_keys.c" "launcher.c" "plus_run.c"
+                            "con_keys.c" "launcher.c" "plus_run.c" "panel.c" "vm_pace.c"
                             "rc522.c" "mifare.c" "cart_card.c" "cart_slot.c" "burn_rx.c"
                             "../../gpu-pico/src/gpu_state.c"
                        INCLUDE_DIRS "../include"
                        REQUIRES haltz_proto esp_psram spi_flash esp_partition esp_timer vfs nvs_flash
-                                esp_driver_gpio esp_driver_spi esp_driver_uart
+                                esp_driver_gpio esp_driver_spi esp_driver_uart esp_adc
                                 esp_driver_usb_serial_jtag)

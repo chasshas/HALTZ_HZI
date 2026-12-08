@@ -31,6 +31,7 @@
 #include "haltz_platform.h"
 #include "io_fx.h"
 #include "io_input.h"
+#include "io_speed.h"
 
 #if __has_include("haltz_git_hash.h")
 #include "haltz_git_hash.h"
@@ -185,7 +186,38 @@ static void build_status(haltz_io_status_t *st) {
     st->devices = s_devices;
 }
 
+/* ---- HZI+: the I/O knob (io_speed.h) ----------------------------------------------------- */
+
+#define SPEED_KNOB_EVERY_MS 20
+
+static io_speed_t s_speed = {.knob = 255, .percent = 100, .sample_ms = SAMPLE_MS, .tempo_div = 1};
+
+static void send_speed(void) {
+#if HALTZ_PLUS
+    haltz_speed_t sp = {.knob = s_speed.knob, .flags = 0, .interval_ms = s_speed.interval_ms};
+    uint8_t p[HALTZ_MSG_SPEED_LEN];
+    if (haltz_speed_pack(&sp, p, sizeof(p)) == HALTZ_OK) {
+        send_frame(HALTZ_MSG_SPEED, p, sizeof(p));
+    }
+#endif
+}
+
+/* Every 20 ms, at any speed: the knob itself never lags. */
+static void speed_poll(void) {
+#if HALTZ_PLUS
+    uint8_t k = input_speed_knob();
+    if (k != s_speed.knob) {
+        io_speed_set(&s_speed, k);
+        fx_set_tempo_div(s_speed.tempo_div);
+        send_speed();
+        printf("io: speed knob %u: input every %u ms, tunes at 1/%u\n", k,
+               (unsigned)s_speed.sample_ms, (unsigned)s_speed.tempo_div);
+    }
+#endif
+}
+
 static void send_status_and_refresh(void) {
+    send_speed();
     haltz_io_status_t st;
     build_status(&st);
     uint8_t p[HALTZ_MSG_IO_STATUS_LEN];
@@ -380,6 +412,7 @@ static void link_task(void *arg) {
     static uint8_t buf[256];
     int64_t next_sample = now_ms();
     int64_t next_status = next_sample + HALTZ_IO_STATUS_EVERY_MS;
+    int64_t next_speed = next_sample;
     int64_t last_rx_ms = 0;
     bool flushed = true;
 
@@ -422,10 +455,14 @@ static void link_task(void *arg) {
             flushed = true;
         }
         drain_bluetooth();
+        if (now >= next_speed) {
+            next_speed = now + SPEED_KNOB_EVERY_MS;
+            speed_poll();
+        }
         if (now >= next_sample) {
-            next_sample += SAMPLE_MS;
+            next_sample += s_speed.sample_ms; /* SAMPLE_MS, longer when the I/O knob is down */
             if (next_sample <= now) {
-                next_sample = now + SAMPLE_MS; /* fell behind: don't catch up */
+                next_sample = now + s_speed.sample_ms; /* fell behind: don't catch up */
             }
             bool stick_changed, knob_changed;
             input_sample(&stick_changed, &knob_changed);

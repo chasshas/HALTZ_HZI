@@ -7,6 +7,7 @@
 #   ./build-cpu-test/cpu_demo_tests [png_dir]   (with png_dir: demo frames as PNG files)
 #   ./build-cpu-test/cpu_io_tests
 #   ./build-cpu-test/cpu_cart_tests    (MIFARE and cartridges against a simulated card)
+#   ./build-cpu-test/cpu_pace_tests    (the CPU knob's pacing of the VM, HZI+)
 cmake_minimum_required(VERSION 3.13)
 project(haltz_cpu_tests C)
 
@@ -39,7 +40,11 @@ add_executable(cpu_cart_tests
     ../src/cart_card.c
     ../src/burn_rx.c)
 
-foreach(t cpu_gpu_tests cpu_con_tests cpu_demo_tests cpu_io_tests cpu_cart_tests)
+add_executable(cpu_pace_tests
+    test_pace.c
+    ../src/vm_pace.c)
+
+foreach(t cpu_gpu_tests cpu_con_tests cpu_demo_tests cpu_io_tests cpu_cart_tests cpu_pace_tests)
   target_include_directories(${t} PRIVATE ../src)
   target_link_libraries(${t} haltz_proto)
   if(NOT APPLE AND NOT WIN32)

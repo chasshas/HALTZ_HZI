@@ -20,6 +20,7 @@
  */
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "hardware/sync.h"
@@ -34,6 +35,7 @@
 #include "gpu_3d.h"
 #include "gpu_render.h"
 #include "gpu_scenes.h"
+#include "gpu_speed.h"
 #include "gpu_state.h"
 #include "haltz/board_ids.h"
 #include "haltz/gpu_msgs.h"
@@ -45,6 +47,9 @@
 #if HALTZ_GPU_HDMI
 #include "hdmi.h"
 #include "screen_hdmi.h"
+#endif
+#if HALTZ_PLUS
+#include "hardware/adc.h"
 #endif
 
 #if defined(__has_include)
@@ -175,6 +180,11 @@ static uint32_t g_flushes;
 static bool g_cpu_seen;
 static bool g_tft_ready;
 
+/* HZI+: the GPU knob (gpu_speed.h). g_held: a PRESENT waits for its frame time; no commands
+ * are read meanwhile. Stays false in the original build. */
+static gpu_speed_t g_speed;
+static bool g_held;
+
 static bool g_demo;
 static void (*g_demo_step)(gpu_state_t *s, uint32_t frame) = gpu_scene_demo_step;
 static uint32_t g_demo_ms = DEMO_FRAME_MS;
@@ -297,7 +307,19 @@ static void send_nak(uint8_t type, haltz_err_t err) {
     link_send(HALTZ_MSG_NAK, p, sizeof(p)); /* best effort: dropped if the queue is full */
 }
 
+#if HALTZ_PLUS
+static void send_speed(void) {
+    haltz_speed_t sp = gpu_speed_msg(&g_speed);
+    uint8_t p[HALTZ_MSG_SPEED_LEN];
+    haltz_speed_pack(&sp, p, sizeof(p));
+    link_send(HALTZ_MSG_SPEED, p, sizeof(p));
+}
+#endif
+
 static void send_status(void) {
+#if HALTZ_PLUS
+    send_speed(); /* first: the S3 sizes its deadlines with it */
+#endif
     uint32_t rx_free = link_rx_free();
     haltz_gpu_status_t st = {
         .present_id = g_present_id,
@@ -365,6 +387,11 @@ static void handle_frame(const haltz_frame_t *f) {
     switch (g_cmd.type) {
     case HALTZ_MSG_GPU_PRESENT:
         g_job_present_id = g_cmd.u.present.id;
+        if (!gpu_speed_present_due(&g_speed, now_ms())) {
+            g_held = true; /* the main loop submits it when its frame time comes */
+            break;
+        }
+        gpu_speed_presented(&g_speed, now_ms());
         submit_job(JOB_PRESENT, true);
         break;
     case HALTZ_MSG_GPU_STATUS_REQ:
@@ -432,6 +459,70 @@ static void process_link(void) {
     }
 }
 
+/* ---- the GPU knob (HZI+) ----------------------------------------------------------------- */
+
+#if HALTZ_PLUS
+#define KNOB_EVERY_MS 10
+#define KNOB_SAMPLES  8
+#define KNOB_LO       40   /* raw ADC at the ends */
+#define KNOB_HI       4050
+#define KNOB_HYST     2
+
+static uint32_t g_knob_next_ms;
+static int g_knob_filt16;
+static int g_knob = -1;
+
+static int knob_read(void) {
+    int sum = 0;
+    for (int i = 0; i < KNOB_SAMPLES; i++) {
+        sum += adc_read();
+    }
+    int k = (sum / KNOB_SAMPLES - KNOB_LO) * 255 / (KNOB_HI - KNOB_LO);
+    return k < 0 ? 0 : (k > 255 ? 255 : k);
+}
+
+static void knob_init(void) {
+    adc_init();
+    adc_gpio_init(PIN_SPEED_KNOB);
+    adc_select_input(ADC_SPEED_KNOB);
+    g_knob_filt16 = knob_read() * 16;
+    g_knob = g_knob_filt16 / 16;
+    gpu_speed_knob(&g_speed, (uint8_t)g_knob, now_ms()); /* at boot: applies at once */
+    printf("knob: %d, %u ms per frame (0 = no cap)\n", g_knob, (unsigned)g_speed.interval_ms);
+}
+
+/* Every 10 ms: filter, and on a change tell the S3 (SPEED) and the speed policy. */
+static void knob_poll(void) {
+    uint32_t now = now_ms();
+    if ((int32_t)(now - g_knob_next_ms) < 0) {
+        return;
+    }
+    g_knob_next_ms = now + KNOB_EVERY_MS;
+    g_knob_filt16 += knob_read() - g_knob_filt16 / 16;
+    int k = g_knob_filt16 / 16;
+    if (abs(k - g_knob) >= KNOB_HYST || ((k == 0 || k == 255) && k != g_knob)) {
+        g_knob = k;
+        if (gpu_speed_knob(&g_speed, (uint8_t)k, now)) {
+            send_speed();
+            printf("knob: %d, %u ms per frame (0 = no cap)\n", k, (unsigned)g_speed.target_ms);
+        }
+    }
+}
+#endif
+
+/* A held PRESENT goes to the panel when its frame time comes. */
+static void speed_poll(void) {
+#if HALTZ_PLUS
+    knob_poll();
+#endif
+    gpu_speed_tick(&g_speed, now_ms());
+    if (g_held && !g_job_busy && gpu_speed_present_due(&g_speed, now_ms())) {
+        g_held = false;
+        gpu_speed_presented(&g_speed, now_ms());
+        submit_job(JOB_PRESENT, true);
+    }
+}
+
 /* ---- console (USB and UART0) ------------------------------------------------------------- */
 
 #if HALTZ_GPU_HDMI
@@ -490,6 +581,10 @@ static void print_stats(void) {
         uint32_t fps10 = ms ? g_demo_drawn * 10000u / ms : 0;
         printf("demo: %lu frames drawn in %lu ms = %lu.%lu fps\n", (unsigned long)g_demo_drawn,
                (unsigned long)ms, (unsigned long)(fps10 / 10), (unsigned long)(fps10 % 10));
+    }
+    if (g_speed.interval_ms != 0 || g_speed.target_ms != 0) {
+        printf("speed: knob %u, %u ms per frame%s\n", g_speed.knob,
+               (unsigned)g_speed.interval_ms, g_held ? ", a PRESENT is held" : "");
     }
     printf("link: frames %u (last PRESENT id %u), crc errors %u, NAKs %u, overruns %lu, "
            "flushes %lu, rx free %lu B, BUSY %d, uptime %lu ms\n",
@@ -564,6 +659,10 @@ int main(void) {
 #endif
     multicore_launch_core1_with_stack(core1_main, g_core1_stack, sizeof(g_core1_stack));
 
+    gpu_speed_init(&g_speed);
+#if HALTZ_PLUS
+    knob_init();
+#endif
     haltz_decoder_init(&g_dec);
     send_hello(); /* waits in the send queue until the S3 clocks it out */
     link_set_ready(true);
@@ -575,7 +674,8 @@ int main(void) {
             __dmb();
             job_done(us);
         }
-        if (!g_job_busy) {
+        speed_poll();
+        if (!g_job_busy && !g_held) {
             process_link();
         }
         if (!g_job_busy && g_demo && time_reached(g_demo_next)) {

@@ -25,8 +25,10 @@
 #include "gpu.h"
 #include "haltz/cart.h"
 #include "io.h"
+#include "panel.h"
 #include "plus_config.h"
 #include "vm_host.h"
+#include "vm_pace.h"
 
 #define VM_TASK_STACK   8192
 #define VM_TASK_PRIO    2
@@ -34,6 +36,8 @@
 #define CON_PRESENT_MS  20  /* console output reaches the screen at least this often */
 #define IDLE_YIELD_MS   100 /* busy this long: give core 1's idle task a tick (watchdog) */
 #define BOOT_DEBOUNCE_MS 50
+#define PACED_WAIT_MAX_MS 10 /* slowed by the CPU knob: look at commands this often */
+#define PANEL_EVERY_US   20000 /* front panel update at full speed */
 
 /* Monitor overlay: the bottom rows of the screen. */
 #define MON_ROW  24
@@ -62,6 +66,9 @@ static volatile vm_state_t s_state = VM_IDLE;
 static why_t s_why;
 static const char *s_halt_source = "request";
 static char s_title[HALTZ_CART_TITLE_LEN + 1];
+static vm_pace_t s_pace;         /* the CPU knob (HZI+): vm_pace.h */
+static TickType_t s_idle_ticks;  /* slowed and nothing due: wait this long for commands */
+static int64_t s_panel_us;       /* last front panel update */
 
 /* Statistics of the current program. */
 static int64_t s_run_us;         /* time spent RUNNING */
@@ -201,6 +208,7 @@ static void mon_hide(void) {
 /* ---- program life ------------------------------------------------------------------------ */
 
 static void enter_running(void) {
+    vm_pace_reset(&s_pace);
     s_state = VM_RUNNING;
     s_resumed_us = s_busy_since_us = now_us();
 }
@@ -356,7 +364,8 @@ static void vm_task(void *arg) {
     (void)arg;
     for (;;) {
         vm_cmd_t c;
-        TickType_t wait = s_state == VM_RUNNING ? 0 : portMAX_DELAY;
+        TickType_t wait = s_state == VM_RUNNING ? s_idle_ticks : portMAX_DELAY;
+        s_idle_ticks = 0;
         while (xQueueReceive(s_cmds, &c, wait) == pdTRUE) {
             handle_cmd(&c);
             wait = 0;
@@ -368,7 +377,29 @@ static void vm_task(void *arg) {
         if (s_state != VM_RUNNING) {
             continue;
         }
-        haltz_vm_stop_t st = haltz_vm_run(&s_vm, HALTZ_VM_SLICE);
+        /* The CPU knob: how many instructions now (all of a slice at full speed). Paused: the
+         * STEP button runs one. */
+        uint32_t ips = vm_pace_ips(panel_cpu_knob());
+        uint32_t wait_us = 0;
+        uint32_t n = vm_pace_take(&s_pace, ips, now_us(), HALTZ_VM_SLICE, &wait_us);
+        bool step = panel_step_take(); /* presses while not paused are dropped */
+        if (n == 0 && ips == 0 && step) {
+            n = 1;
+        }
+        if (n == 0) {
+            console_tick();
+            TickType_t t = pdMS_TO_TICKS(wait_us / 1000u);
+            TickType_t most = pdMS_TO_TICKS(PACED_WAIT_MAX_MS);
+            s_idle_ticks = t < 1 ? 1 : (t > most ? most : t);
+            s_busy_since_us = now_us();
+            continue;
+        }
+        haltz_vm_stop_t st = haltz_vm_run(&s_vm, n);
+        int64_t t = now_us();
+        if (ips != VM_PACE_FULL || t - s_panel_us >= PANEL_EVERY_US) {
+            panel_leds((uint8_t)s_vm.pc); /* the front panel: PC, low byte */
+            s_panel_us = t;
+        }
         handle_stop(st, false);
         if (s_state != VM_RUNNING) {
             continue;

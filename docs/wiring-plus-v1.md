@@ -66,20 +66,20 @@ Unchanged: power button GPIO16, GPU link, I/O link (wiring-v1.md stages 1, 3, 4)
 ## GPU module (Pico 2 W #1, wiring 2)
 | Part | Pico #1 pin |
 |---|---|
-| GPU knob wiper | GP28, pin 34 (ADC2) |
+| GPU knob wiper | GP28, pin 34 (ADC2); read by the plus build (`-DHALTZ_PLUS=ON`) |
 | GPU knob ends | 3V3(OUT) pin 36, AGND pin 33 |
 GP2, GP3 and GP27 stay spare (GP27 is the optional HDMI hot-plug input).
 
 ## I/O module (ESP32 DevKit V1)
 | Part | ESP32 pin | Note |
 |---|---|---|
-| I/O knob wiper | GPIO39 (VN) | ADC1 channel 3, input only; ends on 3V3 and GND |
+| I/O knob wiper | GPIO39 (VN) | ADC1 channel 3, input only; ends on 3V3 and GND; read by env `esp32dev_plus` |
 | keyboard link RX1 | GPIO13 | from keyboard TX |
 | keyboard link TX1 | GPIO4 | to keyboard RX |
 | keyboard reset | GPIO27 | open-drain, to keyboard Pico RUN |
 Spare after this: GPIO14, 22, 23, 33. The original knob (GPIO36) stays.
 
-## Keyboard module (Pico 2 W #2, recommended board)
+## Keyboard module (Pico 2 W #2)
 | Part | Pico #2 pins |
 |---|---|
 | UART0 TX -> ESP32 GPIO13 | GP0, pin 1 |
@@ -105,5 +105,4 @@ GPU link 7, I/O link 3, keyboard link 3, matrix 16, front panel 8: 37 LEDs and 3
 plus the loose-key LEDs if wanted.
 
 ## Open questions
-- Keyboard board (hziplus-v1.md open question 1). With the Arduino UNO the table above changes, and
-  its 5 V TX needs a 1 k / 2 k divider into ESP32 GPIO13.
+- (Answered 2026-12-09: the keyboard board is Pico 2 W #2, as in the table above.)

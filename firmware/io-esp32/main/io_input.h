@@ -33,6 +33,10 @@ void input_calibrate(void);
 void input_sample(bool *stick_changed, bool *knob_changed);
 const input_state_t *input_state(void);
 
+/* HZI+: the I/O speed knob (GPIO39), averaged and filtered: 0-255. Call every 20 ms or so;
+ * 255 in the original build (the pin isn't read there). */
+uint8_t input_speed_knob(void);
+
 #ifdef __cplusplus
 }
 #endif

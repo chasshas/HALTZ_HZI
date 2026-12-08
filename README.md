@@ -325,16 +325,33 @@ python3 tools/test_hzasm.py
 ## HZI+, the exhibition build
 
 `docs/hziplus-v1.md` (design) and `docs/wiring-plus-v1.md` (knobs, LEDs, keyboard module). Built
-so far: the S3's plus build, with the launcher on the screen instead of the bring-up screen, no
-card slot, and programs' saves in NVS:
+so far: every board's plus build. The S3 shows the launcher instead of the bring-up screen (no card
+slot, programs' saves in NVS) and reads the front panel: the CPU knob paces the VM (0-7 paused, STEP
+runs one instruction), 8 LEDs show the PC. The GPU knob caps the frame rate (0.5-60 fps), the I/O
+knob slows input sampling, tunes and LED patterns. Protocol v5: flash all three boards. The plus
+builds read knobs that only exist on the HZI+ modules; without a knob wired the ADC pin floats, so
+use the normal builds on a plain HALTZ.
 
 ```bash
 ~/.platformio/penv/bin/pio run -d firmware/cpu-s3 -e cpu_plus -t upload -t monitor
 ```
 
-On the USB console the digits start programs and `h` `c` `n` `x` `d` drive the monitor; the
-console log is still printed there but not on the screen. The GPU and I/O boards run their
-normal firmware.
+```bash
+cmake -S firmware/gpu-pico -B firmware/gpu-pico/build-plus -G Ninja -DHALTZ_PLUS=ON
+```
+
+```bash
+cmake --build firmware/gpu-pico/build-plus
+```
+
+```bash
+~/.platformio-haltz-io/penv/bin/pio run -d firmware/io-esp32 -e esp32dev_plus -t upload
+```
+
+The GPU's plus firmware is `firmware/gpu-pico/build-plus/haltz_gpu.uf2` (flash it as in the
+gpu-pico section). On the S3's USB console the digits start programs and `h` `c` `n` `x` `d`
+drive the monitor; the console log is still printed there but not on the screen. Knob changes are
+printed on the consoles (`gpu: GPU knob ...`, `io: I/O knob ...`).
 
 ## Simulator (no boards needed)
 
@@ -376,7 +393,9 @@ The line under the screen shows the LED, the two buzzer voices (Hz), the knob an
 The VM runs at the Mac's speed (much faster than the S3 will) and the panel at 60 Hz, so
 use it to check behaviour, not timing. Options: `-z N` window scale, `-m` no sound, and for
 scripts `-H` (no window, no sound), `-k TEXT` (type keys), `-f N` (quit after N frames),
-`-o shot.png` (save the screen at the end), `-s saves.bin` (save areas). Tests:
+`-o shot.png` (save the screen at the end), `-s saves.bin` (save areas), `-c N` (the HZI+
+CPU knob, 0-255; F5 / F6 turn it in the window, F7 or `S` in the terminal is STEP; the second
+status line shows the knob and the front panel's 8 LEDs). Tests:
 
 ```bash
 python3 tools/test_hzsim.py

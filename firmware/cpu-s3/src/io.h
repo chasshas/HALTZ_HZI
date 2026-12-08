@@ -28,6 +28,7 @@
 #include "esp_err.h"
 #include "haltz/io.h"
 #include "haltz/io_msgs.h"
+#include "haltz/msgs.h"
 #include "haltz/proto.h"
 #include "io_keys.h"
 
@@ -89,6 +90,8 @@ typedef struct {
     bool have_status;
     haltz_io_status_t status; /* the board's last IO_STATUS */
     uint32_t status_age_ms;
+    bool have_speed;          /* HZI+: the board's speed knob (SPEED, protocol v5) */
+    haltz_speed_t speed;
 } io_stats_t;
 
 /* ---- driver ------------------------------------------------------------------------------ */

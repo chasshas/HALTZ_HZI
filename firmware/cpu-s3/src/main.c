@@ -45,6 +45,7 @@
 #include "console.h"
 #include "gpu.h"
 #include "io.h"
+#include "panel.h"
 #include "plus_config.h"
 #include "plus_run.h"
 #include "vm_task.h"
@@ -343,6 +344,10 @@ void app_main(void) {
     err = io_start(); /* resets the I/O board: the Bluetooth keyboard reconnects after it */
     if (err != ESP_OK) {
         printf("io: driver did not start: %s\n", esp_err_to_name(err));
+    }
+    err = panel_start(); /* HZI+ front panel: knobs, LEDs, STEP (nothing in the original build) */
+    if (err != ESP_OK) {
+        printf("panel: did not start: %s\n", esp_err_to_name(err));
     }
     err = vm_start(); /* VM task on core 1; programs start from the bring-up screen */
     if (err != ESP_OK) {

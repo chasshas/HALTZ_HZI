@@ -25,6 +25,7 @@ add_executable(hzsim
     sim_io.c
     sim_cart.c
     sim_save.c
+    sim_panel.c
     shim.c
     # CPU firmware (unchanged)
     ${CPU}/src/vm_task.c
@@ -35,6 +36,7 @@ add_executable(hzsim
     ${CPU}/src/con_term.c
     ${CPU}/src/io_keys.c
     ${CPU}/src/launcher.c
+    ${CPU}/src/vm_pace.c
     # GPU firmware: picture state and renderer
     ${GPU}/src/gpu_state.c
     ${GPU}/src/gpu_render.c

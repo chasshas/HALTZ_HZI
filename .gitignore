@@ -30,3 +30,6 @@ __pycache__/
 
 # Generated per build (git commit hash)
 haltz_git_hash.h
+
+# HZI+ GPU firmware (cmake -DHALTZ_PLUS=ON)
+build-plus/

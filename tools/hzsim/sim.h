@@ -51,6 +51,11 @@ void sim_io_tick(void);
 /* -s FILE: keep the save areas in FILE (read now, written after every SAVE_WRITE). */
 int sim_save_open(const char *path);
 
+/* ---- sim_panel.c: the HZI+ front panel (panel.h) ---- */
+void sim_panel_set_cpu_knob(uint8_t knob);
+uint8_t sim_panel_leds(void);
+void sim_panel_step(void); /* one STEP press */
+
 /* ---- BOOT button (hzsim.c) --------------------------------------------------------------- */
 
 extern volatile bool sim_boot_pressed;

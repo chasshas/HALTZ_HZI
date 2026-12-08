@@ -24,6 +24,8 @@
 
 /* ---- Knob (10 k pot wiper) ---- */
 #define PIN_KNOB 36 /* ADC1_CH0 (SENSOR_VP), input only */
+/* HZI+: the I/O speed knob (docs/wiring-plus-v1.md). Read only in the plus build. */
+#define PIN_SPEED_KNOB 39 /* ADC1_CH3 (SENSOR_VN), input only */
 
 /* ---- RGB LED module (resistors on board, common cathode: HIGH = on) ---- */
 #define PIN_LED_R 18

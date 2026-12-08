@@ -9,6 +9,7 @@
  * volume = pulse width (50% at full volume).
  */
 #include "io_fx.h"
+#include "io_speed.h"
 
 #include <math.h>
 #include <string.h>
@@ -48,6 +49,10 @@ static const ledc_channel_t k_led_ch[3] = {LEDC_CHANNEL_2, LEDC_CHANNEL_3, LEDC_
 static SemaphoreHandle_t s_lock;
 static seq_t s_seq;   /* under s_lock */
 static ledfx_t s_led; /* under s_lock */
+/* The sequencer's and the LED patterns' time: real time slowed by the I/O knob (HZI+,
+ * io_speed.h). Under s_lock. */
+static io_slow_clock_t s_clock;
+static volatile uint8_t s_tempo_div = 1;
 static uint8_t s_volume[HALTZ_IO_VOICES] = {HALTZ_IO_VOLUME_FULL, HALTZ_IO_VOLUME_FULL};
 static uint16_t s_gamma[256]; /* 8-bit colour -> 10-bit duty */
 
@@ -131,13 +136,13 @@ static void fx_task(void *arg) {
         rgb_t c = {0, 0, 0};
 
         xSemaphoreTake(s_lock, portMAX_DELAY);
-        seq_advance(&s_seq, now - last);
+        seq_advance(&s_seq, io_slow_clock_advance(&s_clock, now - last, s_tempo_div));
         for (int v = 0; v < HALTZ_IO_VOICES; v++) {
             hz[v] = seq_output_hz(&s_seq, v);
             duty[v] = volume_duty(s_volume[v]);
         }
         if (led_due) {
-            c = ledfx_eval(&s_led, now);
+            c = ledfx_eval(&s_led, s_clock.now);
         }
         xSemaphoreGive(s_lock);
         last = now;
@@ -157,7 +162,7 @@ haltz_err_t fx_cmd(const haltz_io_cmd_t *cmd) {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     switch (cmd->type) {
     case HALTZ_MSG_IO_LED:
-        ledfx_set(&s_led, &cmd->u.led, now_ms());
+        ledfx_set(&s_led, &cmd->u.led, s_clock.now);
         break;
     case HALTZ_MSG_IO_TONE:
         seq_tone(&s_seq, cmd->u.tone.voice, cmd->u.tone.hz, cmd->u.tone.ms);
@@ -254,11 +259,15 @@ esp_err_t fx_start(void) {
 
     /* Booting: breathe blue until the S3 says otherwise (protocol section 5). */
     haltz_io_led_t boot = {.mode = HALTZ_IO_LED_BREATHE, .b = 255, .period_ms = 2000};
-    ledfx_set(&s_led, &boot, now_ms());
+    ledfx_set(&s_led, &boot, s_clock.now);
 
     if (xTaskCreatePinnedToCore(fx_task, "io_fx", TASK_STACK, NULL, TASK_PRIO, NULL,
                                 TASK_CORE) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
+}
+
+void fx_set_tempo_div(uint8_t div) {
+    s_tempo_div = div < 1 ? 1 : div;
 }

@@ -72,6 +72,10 @@
 #error "HALTZ_GPU_WIRING must be 1 or 2"
 #endif
 
+/* ---- HZI+: the GPU knob (docs/wiring-plus-v1.md), same pin in both wirings ---- */
+#define PIN_SPEED_KNOB 28 /* ADC input 2: knob wiper; ends on 3V3(OUT) and AGND */
+#define ADC_SPEED_KNOB 2
+
 /* ---- stdio on UART0 to the debug probe ---- */
 #define PIN_STDIO_UART_TX 0 /* UART0 TX -> probe RX */
 #define PIN_STDIO_UART_RX 1 /* UART0 RX <- probe TX */

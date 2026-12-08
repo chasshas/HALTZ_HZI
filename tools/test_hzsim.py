@@ -10,6 +10,7 @@ firmware's VM task, system calls, console and drawing calls with the GPU's rende
 Standard library only. Takes about 15 seconds (the simulator runs in real time).
 """
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -147,6 +148,20 @@ def main():
         data = saves.read_bytes() if saves.exists() else b""
         check(data[:8] == b"VISITORS" and data[16:18] == (3).to_bytes(2, "little"),
               f"count 3 in the save file, got {data[:18]!r}")
+
+        print("CPU knob (HZI+): slow, and paused with the STEP button")
+        code, out = run(sim, ["-f", "400", "-c", "100", str(images["hello"])], "")
+        m = re.search(r"HELLO ended \(EXIT 0\), (\d+) instructions in (\d+) ms", out)
+        check(code == 0 and m is not None, f"HELLO ends at knob 100 ({code})\n{out}")
+        if m:  # knob 100: 84 instructions per second
+            n, ms = int(m.group(1)), int(m.group(2))
+            check(abs(ms - n * 1000 / 84) < 250, f"{n} instructions took {ms} ms, want ~{n * 1000 // 84}")
+        p = subprocess.run(
+            f"(sleep 1; printf SSSSS; sleep 0.5; printf h; sleep 0.5) | "
+            f"'{sim}' -H -f 150 -c 0 '{images['hello']}'",
+            shell=True, capture_output=True, text=True, timeout=30)
+        out = p.stdout + p.stderr
+        check(p.returncode == 4 and "pc 000F" in out, f"five STEPs reach pc 000F\n{out}")
 
         print("Errors: a file that isn't a program image")
         bad = tmp / "bad.hzp"

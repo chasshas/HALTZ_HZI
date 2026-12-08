@@ -9,6 +9,7 @@
  *     -f N      quit after N frames (60 per second)
  *     -o FILE   save the screen as PNG when quitting
  *     -s FILE   keep the programs' save areas in FILE (SAVE_READ / SAVE_WRITE)
+ *     -c N      CPU knob at start (0-255; 0-7 paused, 248-255 full speed, the default)
  *
  * It runs the CPU firmware's own VM task (vm_task.c), system calls (vm_sys.c), console
  * (con_term.c), keyboard decoding (io_keys.c) and drawing / sound calls (gpu_cmds.c,
@@ -17,7 +18,8 @@
  * (sim_gpu.c, sim_io.c, shim.c).
  *
  * PC keys: the keyboard is the Bluetooth keyboard (Ctrl+Option+Backspace halts, as on the
- * boards). F12 (held) is the BOOT button, F11 saves a screenshot. Mouse: drag with the left
+ * boards). F12 (held) is the BOOT button, F11 saves a screenshot. HZI+ front panel: F5 / F6
+ * turn the CPU knob down / up, F7 is the STEP button (S typed in the terminal too). Mouse: drag with the left
  * button = the thumbstick (from the screen's centre), right button = the stick click, wheel =
  * the knob. Typed into the terminal (then Enter): the S3's USB console keys (h c n x d).
  *
@@ -51,11 +53,13 @@
 #include "plus_config.h"
 #include "sim.h"
 #include "vm_builtin.h"
+#include "vm_pace.h"
 #include "vm_task.h"
 
 #define SCREEN_W    HALTZ_GPU_SCREEN_W
 #define SCREEN_H    HALTZ_GPU_SCREEN_H
-#define BAR_H       8 /* status line under the screen: LED, voices, knob, stick */
+#define BAR_H       16 /* status lines under the screen: LED, voices, knob, stick; CPU knob, panel */
+#define KNOB_STEP   16 /* F5 / F6 */
 #define FRAME_US    16667
 #define AUDIO_RATE  48000
 #define STICK_RANGE 80 /* screen pixels from the centre for a full stick */
@@ -74,7 +78,7 @@ static const char *const k_help[] = {
     "mouse drag   thumbstick",
     "right click  stick button",
     "wheel        knob",
-    "F11          screenshot",
+    "F11 screenshot   F5/F6 CPU speed  F7 STEP",
     "Monitor: C continue, N step, X exit",
 };
 
@@ -140,6 +144,7 @@ static void keys_from_sdl(void) {
     haltz_io_keys_t next = {0};
     for (int sc = HALTZ_IO_USAGE_FIRST; sc <= HALTZ_IO_USAGE_LAST; sc++) {
         if (!ks[sc] || sc == SDL_SCANCODE_F11 || sc == SDL_SCANCODE_F12 ||
+            (sc >= SDL_SCANCODE_F5 && sc <= SDL_SCANCODE_F7) ||
             sc == SDL_SCANCODE_CAPSLOCK) {
             continue;
         }
@@ -256,7 +261,9 @@ static void stdin_poll(void) {
     s_stdin_n = 0;
     pthread_mutex_unlock(&s_stdin_lock);
     for (size_t i = 0; i < n; i++) {
-        if (vm_active()) {
+        if (buf[i] == 'S') {
+            sim_panel_step(); /* the STEP button */
+        } else if (vm_active()) {
             vm_console_key(buf[i]); /* h c n x d */
         } else {
             launcher_char(buf[i]);
@@ -265,6 +272,8 @@ static void stdin_poll(void) {
 }
 
 /* ---- status line ------------------------------------------------------------------------- */
+
+static uint8_t s_cpu_knob = 255;
 
 static void bar_draw(int16_t sx, int16_t sy, uint8_t sbtn, uint8_t knob) {
     uint16_t hz[2];
@@ -275,10 +284,29 @@ static void bar_draw(int16_t sx, int16_t sy, uint8_t sbtn, uint8_t knob) {
     /* 38 columns: "   A  440 B    -  K128  X+1000 Y-1000*" (* = stick button) */
     snprintf(line, sizeof line, "   A%s B%s  K%3u  X%+5d Y%+5d%s", a, b, knob, sx, sy,
              sbtn ? "*" : "");
-    for (int c = 0; c < HALTZ_GPU_TEXT_COLS; c++) {
-        s_bar.text_ch[0][c] = c < (int)strlen(line) ? (uint8_t)line[c] : ' ';
-        s_bar.text_fg[0][c] = HALTZ_COLOR_LIGHT_GREY;
-        s_bar.text_bg[0][c] = HALTZ_COLOR_BLACK;
+    /* Second line: the CPU knob and the front panel's 8 LEDs (bit 7 on the left). */
+    char line2[64], rate[16], leds[9];
+    uint32_t ips = vm_pace_ips(s_cpu_knob);
+    if (ips == 0) {
+        snprintf(rate, sizeof rate, "paused");
+    } else if (ips == VM_PACE_FULL) {
+        snprintf(rate, sizeof rate, "full");
+    } else {
+        snprintf(rate, sizeof rate, "%u/s", (unsigned)ips);
+    }
+    uint8_t l = sim_panel_leds();
+    for (int i = 0; i < 8; i++) {
+        leds[i] = (l >> (7 - i)) & 1u ? '*' : '.';
+    }
+    leds[8] = '\0';
+    snprintf(line2, sizeof line2, "   CPU %3u %-12s PANEL %s", s_cpu_knob, rate, leds);
+    const char *lines[2] = {line, line2};
+    for (int r = 0; r < 2; r++) {
+        for (int c = 0; c < HALTZ_GPU_TEXT_COLS; c++) {
+            s_bar.text_ch[r][c] = c < (int)strlen(lines[r]) ? (uint8_t)lines[r][c] : ' ';
+            s_bar.text_fg[r][c] = r == 0 ? HALTZ_COLOR_LIGHT_GREY : HALTZ_COLOR_YELLOW;
+            s_bar.text_bg[r][c] = HALTZ_COLOR_BLACK;
+        }
     }
     gpu_render_rect(&s_bar, 0, 0, SCREEN_W, BAR_H, false, s_bar_fb);
 }
@@ -384,7 +412,7 @@ static void audio_cb(void *user, Uint8 *stream, int len) {
 
 static void usage(void) {
     fprintf(stderr,
-            "usage: hzsim [-z scale] [-m] [-H] [-k text] [-f frames] [-o shot.png] [-s saves] "
+            "usage: hzsim [-z scale] [-m] [-H] [-k text] [-f frames] [-o shot.png] [-s saves] [-c knob] "
             "[program.hzp]\n");
     exit(1);
 }
@@ -411,6 +439,13 @@ int main(int argc, char **argv) {
             max_frames = atol(argv[++i]);
         } else if (strcmp(a, "-o") == 0 && i + 1 < argc) {
             shot = argv[++i];
+        } else if (strcmp(a, "-c") == 0 && i + 1 < argc) {
+            int k = atoi(argv[++i]);
+            if (k < 0 || k > 255) {
+                usage();
+            }
+            s_cpu_knob = (uint8_t)k;
+            sim_panel_set_cpu_knob(s_cpu_knob);
         } else if (strcmp(a, "-s") == 0 && i + 1 < argc) {
             sim_save_open(argv[++i]);
         } else if (a[0] == '-' || file != NULL) {
@@ -504,6 +539,16 @@ int main(int argc, char **argv) {
                 case SDL_KEYUP:
                     if (e.key.keysym.scancode == SDL_SCANCODE_F12) {
                         sim_boot_pressed = e.type == SDL_KEYDOWN;
+                    } else if ((e.key.keysym.scancode == SDL_SCANCODE_F5 ||
+                                e.key.keysym.scancode == SDL_SCANCODE_F6) &&
+                               e.type == SDL_KEYDOWN) {
+                        int k = s_cpu_knob + (e.key.keysym.scancode == SDL_SCANCODE_F6 ? KNOB_STEP
+                                                                                    : -KNOB_STEP);
+                        s_cpu_knob = (uint8_t)(k < 0 ? 0 : (k > 255 ? 255 : k));
+                        sim_panel_set_cpu_knob(s_cpu_knob);
+                    } else if (e.key.keysym.scancode == SDL_SCANCODE_F7 &&
+                               e.type == SDL_KEYDOWN && !e.key.repeat) {
+                        sim_panel_step();
                     } else if (e.key.keysym.scancode == SDL_SCANCODE_F11 &&
                                e.type == SDL_KEYDOWN && !e.key.repeat) {
                         char path[32];
@@ -585,7 +630,7 @@ int main(int argc, char **argv) {
             uint8_t rgb[3];
             sim_io_led(rgb);
             SDL_SetRenderDrawColor(ren, rgb[0], rgb[1], rgb[2], 255);
-            SDL_RenderFillRect(ren, &(SDL_Rect){4, SCREEN_H + 1, 12, BAR_H - 2});
+            SDL_RenderFillRect(ren, &(SDL_Rect){4, SCREEN_H + 1, 12, 6}); /* first line */
             SDL_RenderPresent(ren);
 
             char t[96];

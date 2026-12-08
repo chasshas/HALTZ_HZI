@@ -85,6 +85,9 @@ static uint8_t s_dev_kind[HALTZ_IO_MAX_DEVICES];
 /* Status and statistics (under s_lock) */
 static bool s_have_status;
 static haltz_io_status_t s_status;
+static bool s_have_speed; /* HZI+: the I/O knob (SPEED). Its link checks need no change: the
+                           * board keeps sending IO_STATUS at full rate however slow it runs. */
+static haltz_speed_t s_speed;
 static int64_t s_status_ms;
 static uint32_t s_resets, s_link_ups, s_reboots;
 static uint32_t s_rx_frames, s_rx_crc, s_rx_bad, s_naks, s_tx_frames, s_dropped;
@@ -235,6 +238,7 @@ static void do_reset(void) {
     lock();
     s_resets++;
     s_have_status = false;
+    s_have_speed = false;
     unlock();
     gpio_set_level(PIN_IO_EN, 0);
     vTaskDelay(pdMS_TO_TICKS(HALTZ_IO_RESET_MS));
@@ -371,6 +375,19 @@ static void handle_rx(const haltz_frame_t *f) {
             s_in.keyboard = keyboard_connected();
             io_event_t ev = {.type = IO_EV_DEVICE, .u.device = d};
             post(&ev);
+        }
+        break;
+    }
+    case HALTZ_MSG_SPEED: {
+        haltz_speed_t sp;
+        err = haltz_speed_unpack(&sp, f->payload, f->len);
+        if (err == HALTZ_OK) {
+            if (!s_have_speed || sp.interval_ms != s_speed.interval_ms) {
+                printf("io: I/O knob %u: %s%u ms per input sample\n", sp.knob,
+                       sp.interval_ms == 0 ? "full speed, " : "", (unsigned)sp.interval_ms);
+            }
+            s_speed = sp;
+            s_have_speed = true;
         }
         break;
     }
@@ -597,6 +614,8 @@ void io_get_stats(io_stats_t *out) {
     out->have_status = s_have_status;
     out->status = s_status;
     out->status_age_ms = s_have_status ? (uint32_t)(now_ms() - s_status_ms) : 0;
+    out->have_speed = s_have_speed;
+    out->speed = s_speed;
     unlock();
 }
 

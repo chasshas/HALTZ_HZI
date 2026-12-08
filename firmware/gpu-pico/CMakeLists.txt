@@ -62,7 +62,14 @@ else()
     set(HALTZ_GPU_HDMI_SRCS)
     set(HALTZ_GPU_HDMI_DEF 0)
 endif()
-message(STATUS "HALTZ GPU: wiring ${HALTZ_GPU_WIRING}, ${HALTZ_GPU_SYS_MHZ} MHz, HDMI ${HALTZ_GPU_HDMI}")
+# HZI+, the exhibition build (docs/hziplus-v1.md): the GPU knob on GP28 caps the frame rate.
+option(HALTZ_PLUS "HZI+ exhibition build (GPU speed knob)" OFF)
+if(HALTZ_PLUS)
+    set(HALTZ_PLUS_DEF 1)
+else()
+    set(HALTZ_PLUS_DEF 0)
+endif()
+message(STATUS "HALTZ GPU: wiring ${HALTZ_GPU_WIRING}, ${HALTZ_GPU_SYS_MHZ} MHz, HDMI ${HALTZ_GPU_HDMI}, HZI+ ${HALTZ_PLUS}")
 
 # The GPU firmware (docs/gpu-protocol-v1.md). gpu_state/gpu_render/gpu_scenes are portable
 # C with PC tests in test/ (they build without the Pico SDK).
@@ -76,18 +83,20 @@ add_executable(haltz_gpu
     src/gpu_3d.c
     src/gpu_scenes.c
     src/gpu_scene3d.c
+    src/gpu_speed.c
     ${HALTZ_GPU_HDMI_SRCS})
 target_compile_options(haltz_gpu PRIVATE -Wall -Wextra)
 target_compile_definitions(haltz_gpu PRIVATE
     ${HALTZ_GPU_CLOCK_DEFS}
     HALTZ_GPU_WIRING=${HALTZ_GPU_WIRING}
     HALTZ_GPU_HDMI=${HALTZ_GPU_HDMI_DEF}
+    HALTZ_PLUS=${HALTZ_PLUS_DEF}
     PICO_STACK_SIZE=0x1000                 # core 0: 4 KB
     GPU_RENDER_IN_RAM=1                    # gpu_render.c runs from RAM, not the flash cache
     PICO_STDIO_USB_STDOUT_TIMEOUT_US=2000) # a stalled terminal must not stall the link
 target_link_libraries(haltz_gpu
     pico_stdlib pico_multicore
-    hardware_spi hardware_dma hardware_irq hardware_sync hardware_pwm hardware_vreg
+    hardware_spi hardware_dma hardware_irq hardware_sync hardware_pwm hardware_vreg hardware_adc
     haltz_proto)
 # Console on both: the board's own USB port (no extra wires; also lets picotool reboot it
 # into BOOTSEL for flashing) and UART0 on GP0/GP1 (for a debug probe, if one is wired).

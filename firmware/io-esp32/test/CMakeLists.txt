@@ -12,3 +12,10 @@ target_include_directories(io_fx_tests PRIVATE ../main)
 target_link_libraries(io_fx_tests haltz_proto)
 set_target_properties(io_fx_tests PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_compile_options(io_fx_tests PRIVATE -Wall -Wextra)
+
+# The I/O knob (HZI+): io_speed.c.  ./build-io-test/io_speed_tests
+add_executable(io_speed_tests test_speed.c ../main/io_speed.c)
+target_include_directories(io_speed_tests PRIVATE ../main)
+target_link_libraries(io_speed_tests haltz_proto)
+set_target_properties(io_speed_tests PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_compile_options(io_speed_tests PRIVATE -Wall -Wextra)

@@ -4,6 +4,7 @@
 #   ./build-gpu-test/gpu_render_tests [png_dir]
 #   ./build-gpu-test/gpu_state3d_tests
 #   ./build-gpu-test/gpu_3d_tests [png_dir]
+#   ./build-gpu-test/gpu_speed_tests
 # With png_dir they also write pictures (boot.png, demo frames, 3D scenes) to look at.
 cmake_minimum_required(VERSION 3.13)
 project(haltz_gpu_tests C)
@@ -34,7 +35,12 @@ add_executable(gpu_3d_tests
     ../src/gpu_3d.c
     ../src/gpu_scenes.c)
 
-foreach(t gpu_render_tests gpu_state3d_tests gpu_3d_tests)
+# The GPU knob (HZI+): gpu_speed.c.
+add_executable(gpu_speed_tests
+    test_speed.c
+    ../src/gpu_speed.c)
+
+foreach(t gpu_render_tests gpu_state3d_tests gpu_3d_tests gpu_speed_tests)
   target_include_directories(${t} PRIVATE ../src)
   target_link_libraries(${t} haltz_proto m)
   set_target_properties(${t} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)

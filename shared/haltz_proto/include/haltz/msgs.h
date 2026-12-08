@@ -88,6 +88,24 @@ typedef struct {
 haltz_err_t haltz_nak_pack(const haltz_nak_t *msg, uint8_t *buf, size_t cap);
 haltz_err_t haltz_nak_unpack(haltz_nak_t *msg, const uint8_t *buf, size_t len);
 
+/* ---- SPEED (0x05): a board's speed knob (HZI+, docs/hziplus-v1.md section 5) ------------ */
+/* Board -> S3, when the knob moves and with every status. Payload: knob u8 | flags u8 |
+ * interval_ms u16 LE. interval_ms is the time the board now takes per step of its slowed work
+ * (GPU: one frame, I/O: one input sample), 0 = full speed. The S3 adds it to the deadlines of
+ * its health checks. A board that slows down sends SPEED first and slows HALTZ_SPEED_NOTICE_MS
+ * later, so the S3 knows in time. */
+#define HALTZ_SPEED_PAUSED    0x01u /* flags: the work is stopped (a STEP button moves it on) */
+#define HALTZ_SPEED_NOTICE_MS 600u
+
+typedef struct {
+    uint8_t knob;         /* 0..255 */
+    uint8_t flags;        /* HALTZ_SPEED_* */
+    uint16_t interval_ms; /* 0 = full speed */
+} haltz_speed_t;
+
+haltz_err_t haltz_speed_pack(const haltz_speed_t *msg, uint8_t *buf, size_t cap);
+haltz_err_t haltz_speed_unpack(haltz_speed_t *msg, const uint8_t *buf, size_t len);
+
 /* ---- git hash helpers ------------------------------------------------------------------ */
 /* Parse the first 8 hex characters of hex (upper or lower case) into out[4].
  * Returns HALTZ_ERR_BAD_VALUE (and zeroes out) if they are not 8 hex digits. */

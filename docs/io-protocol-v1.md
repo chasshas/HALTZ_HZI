@@ -1,6 +1,7 @@
 # HALTZ I/O protocol v1 (provisional)
 
 Status: draft, rev 1, 2026-11-22. Goes with architecture-v1.md (I/O board section) and wiring-v1.md (stages 4 and 5).
+Protocol v5 (2026-12-09, HZI+): the I/O board may send SPEED (0x05) when its speed knob moves and before every IO_STATUS; IO_STATUS keeps its 250 ms at any speed, so nothing else changes. Details: hziplus-v1.md section 5.
 Covers how the S3 talks to the ESP32 I/O board over the UART link: transport rules, boot handshake, the input, sound and LED models, and every message.
 The single source of truth for IDs and sizes is `shared/haltz_proto/include/haltz/msg_ids.def`; constants and bit layouts are in `haltz/io.h`. This document explains them.
 Points that differ from architecture-v1: commands get no ACK (same choice as the GPU link), the input messages carry whole states instead of single events, and the I/O firmware uses its own small Bluepad32 platform in C instead of the template's Arduino layer (section 8).

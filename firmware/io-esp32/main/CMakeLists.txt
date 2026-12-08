@@ -8,6 +8,7 @@ set(srcs
         "io_link.c"
         "io_input.c"
         "io_fx.c"
+        "io_speed.c"
         "io_console.c"
         "tunes.c"
         "ledfx.c")

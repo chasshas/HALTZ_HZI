@@ -30,6 +30,12 @@
 
 static adc_oneshot_unit_handle_t s_adc;
 static adc_channel_t s_ch_x, s_ch_y, s_ch_knob;
+#if HALTZ_PLUS
+static adc_channel_t s_ch_speed;
+static int s_fs16; /* speed knob, filtered x 16 */
+static uint8_t s_speed = 255;
+static bool s_speed_ok;
+#endif
 static input_state_t s_st;
 static int s_fx16, s_fy16, s_fk16; /* filtered raw values x 16 */
 static bool s_filters_primed;
@@ -131,6 +137,18 @@ esp_err_t input_start(void) {
         gpio_set_direction(buttons[i], GPIO_MODE_INPUT);
         gpio_set_pull_mode(buttons[i], GPIO_PULLUP_ONLY);
     }
+#if HALTZ_PLUS
+    {
+        adc_unit_t unit;
+        s_speed_ok = adc_oneshot_io_to_channel(PIN_SPEED_KNOB, &unit, &s_ch_speed) == ESP_OK &&
+                     adc_oneshot_config_channel(s_adc, s_ch_speed, &ccfg) == ESP_OK;
+        if (s_speed_ok) {
+            s_fs16 = read_avg(s_ch_speed, KNOB_SAMPLES) * 16;
+            int k = (s_fs16 / 16 - KNOB_LO) * 255 / (KNOB_HI - KNOB_LO);
+            s_speed = (uint8_t)(k < 0 ? 0 : (k > 255 ? 255 : k));
+        }
+    }
+#endif
     s_btn_last_raw = s_btn_stable = read_buttons();
     s_st.stick.buttons = s_btn_stable;
 
@@ -192,4 +210,21 @@ void input_sample(bool *stick_changed, bool *knob_changed) {
 
 const input_state_t *input_state(void) {
     return &s_st;
+}
+
+uint8_t input_speed_knob(void) {
+#if HALTZ_PLUS
+    if (!s_speed_ok) {
+        return 255;
+    }
+    s_fs16 += read_avg(s_ch_speed, KNOB_SAMPLES) - s_fs16 / 16;
+    int k = (s_fs16 / 16 - KNOB_LO) * 255 / (KNOB_HI - KNOB_LO);
+    k = k < 0 ? 0 : (k > 255 ? 255 : k);
+    if (abs(k - s_speed) >= KNOB_HYST || ((k == 0 || k == 255) && k != s_speed)) {
+        s_speed = (uint8_t)k;
+    }
+    return s_speed;
+#else
+    return 255;
+#endif
 }

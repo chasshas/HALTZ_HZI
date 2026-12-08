@@ -118,6 +118,11 @@ static bool s_have_status;
 static haltz_gpu_status_t s_status;
 static int64_t s_busy_since_ms;
 static int64_t s_last_warn_ms;
+/* HZI+: the GPU's SPEED. A slowed GPU holds each PRESENT up to interval_ms, and reads nothing
+ * meanwhile, so every deadline of this driver gets interval_ms added (docs/hziplus-v1.md
+ * section 5). */
+static bool s_have_speed;
+static haltz_speed_t s_speed;
 
 /* PRESENT pacing. The counters are shared with the FRAME interrupt: s_count_mux. */
 static portMUX_TYPE s_count_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -137,6 +142,11 @@ static int64_t now_us(void) {
 
 static int64_t now_ms(void) {
     return esp_timer_get_time() / 1000;
+}
+
+/* Extra time a slowed GPU may take for anything (0 at full speed). */
+static int64_t slack_ms(void) {
+    return s_have_speed ? (int64_t)s_speed.interval_ms : 0;
 }
 
 static void lock(void) {
@@ -236,7 +246,7 @@ static bool wait_not_busy(void) {
     s_busy_waits++;
     int64_t t0 = now_ms();
     while (gpio_get_level(PIN_GPU_BUSY)) {
-        if (now_ms() - t0 > HALTZ_GPU_BUSY_STUCK_MS) {
+        if (now_ms() - t0 > HALTZ_GPU_BUSY_STUCK_MS + slack_ms()) {
             link_fail("BUSY high for more than 200 ms");
             return false;
         }
@@ -407,6 +417,18 @@ static void handle_rx(const haltz_frame_t *f) {
         }
         return;
     }
+    case HALTZ_MSG_SPEED: {
+        haltz_speed_t sp;
+        if (haltz_speed_unpack(&sp, f->payload, f->len) == HALTZ_OK) {
+            if (!s_have_speed || sp.interval_ms != s_speed.interval_ms) {
+                printf("gpu: GPU knob %u: %s%u ms per frame\n", sp.knob,
+                       sp.interval_ms == 0 ? "full speed, " : "", (unsigned)sp.interval_ms);
+            }
+            s_speed = sp;
+            s_have_speed = true;
+        }
+        return;
+    }
     case HALTZ_MSG_GPU_STATUS: {
         haltz_gpu_status_t st;
         if (haltz_gpu_status_unpack(&st, f->payload, f->len) == HALTZ_OK) {
@@ -446,6 +468,7 @@ static void do_reset(void) {
     s_tries++;
     s_failed = false;
     s_hello_seen = false;
+    s_have_speed = false; /* the GPU sends it again with its first GPU_STATUS */
     haltz_decoder_init(&s_dec);
     enter_state(GPU_LINK_HANDSHAKE);
 }
@@ -582,18 +605,18 @@ static void do_up(void) {
     if (gpio_get_level(PIN_GPU_BUSY)) {
         if (s_busy_since_ms == 0) {
             s_busy_since_ms = now;
-        } else if (now - s_busy_since_ms > HALTZ_GPU_BUSY_STUCK_MS) {
-            link_fail("BUSY high for more than 200 ms");
+        } else if (now - s_busy_since_ms > HALTZ_GPU_BUSY_STUCK_MS + slack_ms()) {
+            link_fail("BUSY high for more than 200 ms (+ the GPU knob's frame time)");
         }
     } else {
         s_busy_since_ms = 0;
     }
-    if (now - s_last_status_ms > HALTZ_GPU_DEAD_MS) {
-        link_fail("no GPU_STATUS for 1 s");
+    if (now - s_last_status_ms > HALTZ_GPU_DEAD_MS + slack_ms()) {
+        link_fail("no GPU_STATUS for 1 s (+ the GPU knob's frame time)");
     }
     if (s_present_sent_ms != 0 && present_in_flight() &&
-        now - s_present_sent_ms > HALTZ_GPU_FRAME_TIMEOUT_MS) {
-        link_fail("no FRAME pulse 500 ms after PRESENT");
+        now - s_present_sent_ms > HALTZ_GPU_FRAME_TIMEOUT_MS + slack_ms()) {
+        link_fail("no FRAME pulse 500 ms (+ the GPU knob's frame time) after PRESENT");
     }
 }
 
@@ -767,6 +790,8 @@ void gpu_get_stats(gpu_stats_t *out) {
     out->have_status = s_have_status;
     out->status = s_status;
     out->status_age_ms = s_have_status ? (uint32_t)(now_ms() - s_last_status_ms) : 0;
+    out->have_speed = s_have_speed;
+    out->speed = s_speed;
     unlock();
 }
 
@@ -818,7 +843,7 @@ uint16_t gpu_present(void) {
     }
     /* Pacing: the next PRESENT only after the previous one's FRAME pulse. If that never comes
      * the driver resets the GPU (state leaves UP) and the replay brings the picture back. */
-    int64_t end = now_ms() + HALTZ_GPU_FRAME_TIMEOUT_MS + 200;
+    int64_t end = now_ms() + HALTZ_GPU_FRAME_TIMEOUT_MS + 200 + slack_ms();
     for (;;) {
         lock();
         if (s_state != GPU_LINK_UP) {

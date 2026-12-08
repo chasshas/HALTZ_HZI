@@ -26,6 +26,9 @@ haltz_err_t fx_cmd(const haltz_io_cmd_t *cmd);
 /* For IO_STATUS: HALTZ_IO_STATUS_VOICE_A / _B bits, and free notes per voice. */
 uint8_t fx_status(uint8_t tune_free[2]);
 
+/* HZI+: tunes and LED patterns run 1/div as fast (1 = real time). Any task. */
+void fx_set_tempo_div(uint8_t div);
+
 #ifdef __cplusplus
 }
 #endif

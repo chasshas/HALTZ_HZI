@@ -3,6 +3,7 @@
 Status: draft, rev 3, 2026-11-22. Goes with architecture-v1.md (GPU section) and wiring-v1.md (stage 3).
 Rev 2: strip rendering decided; GPU firmware written (section 6).
 Rev 3: S3 driver written (section 7).
+Protocol v5 (2026-12-09, HZI+): the GPU may send SPEED (0x05) before GPU_STATUS; its plus build holds a PRESENT up to interval_ms, and the S3 adds interval_ms to every deadline here (BUSY stuck, no GPU_STATUS, no FRAME). Details: hziplus-v1.md section 5.
 Covers how the S3 talks to the Pico GPU over the SPI link: transport rules, boot handshake, the picture model, and every message.
 The single source of truth for IDs and sizes is `shared/haltz_proto/include/haltz/msg_ids.def`; constants and bit layouts are in `haltz/gpu.h`. This document explains them.
 Next (proposal, not built yet): gpu-hdmi-3d-v1.md adds HDMI output with two frame buffers, a 3D layer (messages 0x34-0x3C, layer bit 4) and new Pico pins; this document stays valid for everything else.

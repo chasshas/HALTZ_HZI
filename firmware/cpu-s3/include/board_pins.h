@@ -27,6 +27,14 @@
 #define PIN_IO_UART_RX 18 /* from ESP32 TX2 (GPIO17) */
 #define PIN_IO_EN      8  /* out, open-drain: pull low to reset the ESP32 (its EN pin) */
 
+/* ---- HZI+ front panel (docs/wiring-plus-v1.md, CPU module). Only the plus build drives these:
+ * GPIO4-7 and 15 are the RC522's in the original build. ---- */
+#define PIN_PANEL_CPU_KNOB 1  /* ADC1 channel 0: CPU speed knob wiper */
+#define PIN_PANEL_BUS_KNOB 2  /* ADC1 channel 1: bus speed knob wiper */
+#define PIN_PANEL_STEP     41 /* STEP button to GND, internal pull-up */
+/* Front panel LEDs, bit 0 first (circuit A: pin -> 1 k -> LED -> GND) */
+#define PIN_PANEL_LEDS {4, 5, 6, 7, 15, 47, 39, 40}
+
 /* ---- Buttons ---- */
 #define PIN_POWER_BUTTON 16 /* pull-up, active low; RTC GPIO, wakes from deep sleep */
 #define PIN_HALT_BUTTON  0  /* on-board BOOT button = HALT. Strapping pin: read only after boot */

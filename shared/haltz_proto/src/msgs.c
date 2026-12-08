@@ -163,6 +163,32 @@ haltz_err_t haltz_nak_unpack(haltz_nak_t *msg, const uint8_t *buf, size_t len) {
     return HALTZ_OK;
 }
 
+/* ---- SPEED ---------------------------------------------------------------------------- */
+
+haltz_err_t haltz_speed_pack(const haltz_speed_t *msg, uint8_t *buf, size_t cap) {
+    haltz_err_t err = check_pack(msg, buf, cap, HALTZ_MSG_SPEED_LEN);
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    size_t pos = 0;
+    put_u8(buf, &pos, msg->knob);
+    put_u8(buf, &pos, msg->flags);
+    put_u16le(buf, &pos, msg->interval_ms);
+    return HALTZ_OK;
+}
+
+haltz_err_t haltz_speed_unpack(haltz_speed_t *msg, const uint8_t *buf, size_t len) {
+    haltz_err_t err = check_unpack(msg, buf, len, HALTZ_MSG_SPEED_LEN);
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    size_t pos = 0;
+    msg->knob = get_u8(buf, &pos);
+    msg->flags = get_u8(buf, &pos);
+    msg->interval_ms = get_u16le(buf, &pos);
+    return HALTZ_OK;
+}
+
 /* ---- git hash helpers ------------------------------------------------------------------ */
 
 static int hex_value(char c) {

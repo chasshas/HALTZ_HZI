@@ -13,6 +13,7 @@
 #include "haltz/msgs.h"
 #include "haltz/packet.h"
 #include "haltz/proto.h"
+#include "haltz/speed.h"
 #include "haltz/vm.h"
 
 static int g_checks;
@@ -83,7 +84,7 @@ static void test_crc8_vector(void) {
 }
 
 static void test_msg_tables(void) {
-    CHECK(HALTZ_MSG_COUNT == 46);
+    CHECK(HALTZ_MSG_COUNT == 47);
     CHECK(HALTZ_MSG_HELLO == 0x01 && HALTZ_MSG_ACK == 0x02 && HALTZ_MSG_NAK == 0x03);
     CHECK(HALTZ_MSG_HELLO_LEN == 7 && HALTZ_MSG_ACK_LEN == 1 && HALTZ_MSG_NAK_LEN == 2);
     CHECK(HALTZ_MSG_HELLO_MIN_LEN == 7 && HALTZ_MSG_HELLO_MAX_LEN == 7);
@@ -1252,7 +1253,7 @@ static void test_gpu_tables(void) {
 /* ---- I/O link (docs/io-protocol-v1.md) --------------------------------------------------- */
 
 static void test_io_msg_table(void) {
-    CHECK(HALTZ_PROTO_VERSION == 4);
+    CHECK(HALTZ_PROTO_VERSION == 5);
     /* I/O board -> S3 in 0x40-0x4F, S3 -> I/O board in 0x50-0x6F. */
     const uint8_t up[] = {HALTZ_MSG_IO_KEYS, HALTZ_MSG_IO_STICK, HALTZ_MSG_IO_KNOB,
                           HALTZ_MSG_IO_DEVICE, HALTZ_MSG_IO_STATUS};
@@ -1566,6 +1567,47 @@ static void test_io_stream(void) {
 
 #include "test_vm.inc"
 
+/* ---- SPEED and the knob curve (HZI+) ---------------------------------------------------- */
+
+static void test_speed_msg(void) {
+    CHECK(HALTZ_MSG_SPEED == 0x05 && HALTZ_MSG_SPEED_LEN == 4);
+    CHECK(strcmp(haltz_msg_name(0x05), "SPEED") == 0);
+    CHECK(HALTZ_PROTO_VERSION == 5);
+    haltz_speed_t a = {.knob = 200, .flags = HALTZ_SPEED_PAUSED, .interval_ms = 0x1234}, b = {0};
+    uint8_t p[HALTZ_MSG_SPEED_LEN];
+    CHECK(haltz_speed_pack(&a, p, sizeof p) == HALTZ_OK);
+    CHECK(p[0] == 200 && p[1] == 0x01 && p[2] == 0x34 && p[3] == 0x12);
+    CHECK(haltz_speed_unpack(&b, p, sizeof p) == HALTZ_OK);
+    CHECK(b.knob == 200 && b.flags == HALTZ_SPEED_PAUSED && b.interval_ms == 0x1234);
+    CHECK(haltz_speed_unpack(&b, p, 3) == HALTZ_ERR_BAD_LEN);
+    CHECK(haltz_speed_pack(&a, p, 3) == HALTZ_ERR_NO_SPACE);
+}
+
+static void test_knob_curve(void) {
+    CHECK(haltz_knob_bottom(0) && haltz_knob_bottom(7) && !haltz_knob_bottom(8));
+    CHECK(haltz_knob_full(248) && haltz_knob_full(255) && !haltz_knob_full(247));
+    const uint32_t ranges[][2] = {{1, 100000}, {5, 600}, {2, 100}, {17, 2000}, {1, 2}, {7, 7}};
+    for (size_t r = 0; r < sizeof ranges / sizeof ranges[0]; r++) {
+        uint32_t lo = ranges[r][0], hi = ranges[r][1];
+        CHECK(haltz_knob_curve(0, lo, hi) == lo && haltz_knob_curve(8, lo, hi) == lo);
+        CHECK(haltz_knob_curve(247, lo, hi) == hi && haltz_knob_curve(255, lo, hi) == hi);
+        uint32_t prev = 0;
+        for (int k = 0; k < 256; k++) {
+            uint32_t v = haltz_knob_curve((uint8_t)k, lo, hi);
+            CHECK(v >= prev && v >= lo && v <= hi);
+            prev = v;
+        }
+    }
+    /* Geometric: the middle of 1..100000 is about 316 (sqrt), a quarter in about 17.8. */
+    uint32_t mid = haltz_knob_curve(8 + 239 / 2, 1, 100000);
+    CHECK(mid >= 300 && mid <= 335);
+    /* Each step of 1..100000 is x1.0493: check the ratio over 40 steps (x6.86) to 1 %. */
+    uint32_t a = haltz_knob_curve(100, 1, 100000), b = haltz_knob_curve(140, 1, 100000);
+    CHECK(b * 100u >= a * 679u && b * 100u <= a * 693u);
+    CHECK(haltz_speed_interval_ms(600) == 17 && haltz_speed_interval_ms(5) == 2000);
+    CHECK(haltz_speed_interval_ms(100000000) == 1 && haltz_speed_interval_ms(0) == 0xFFFF);
+}
+
 int main(void) {
     struct {
         const char *name;
@@ -1576,6 +1618,8 @@ int main(void) {
         {"GPU message table and constants", test_gpu_msg_table},
         {"HELLO pack/unpack round trip", test_hello_roundtrip},
         {"ACK/NAK pack/unpack round trip", test_ack_nak_roundtrip},
+        {"SPEED message (protocol v5)", test_speed_msg},
+        {"knob curve", test_knob_curve},
         {"encode then decode", test_encode_then_decode},
         {"decoder resync after garbage", test_resync_after_garbage},
         {"bad CRC rejected", test_bad_crc_rejected},

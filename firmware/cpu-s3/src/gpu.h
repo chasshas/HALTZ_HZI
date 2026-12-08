@@ -30,6 +30,7 @@
 #include "esp_err.h"
 #include "haltz/gpu.h"
 #include "haltz/gpu_msgs.h"
+#include "haltz/msgs.h"
 #include "haltz/proto.h"
 
 #ifdef __cplusplus
@@ -70,6 +71,10 @@ typedef struct {
     bool have_status;
     haltz_gpu_status_t status;
     uint32_t status_age_ms;
+    /* HZI+: the GPU's speed knob (SPEED, protocol v5). Its frame interval stretches the
+     * link's deadlines (BUSY, FRAME, STATUS). */
+    bool have_speed;
+    haltz_speed_t speed;
 } gpu_stats_t;
 
 /* ---- driver ------------------------------------------------------------------------------ */
