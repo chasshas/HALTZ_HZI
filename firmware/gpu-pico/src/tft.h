@@ -17,7 +17,7 @@
 #include <stdint.h>
 
 /* ---- panel settings (found with the wiring test) ---- */
-#define TFT_SPI_HZ  40000000 /* gives 37.5 MHz (150 MHz / 4). Garbled picture: try 25000000 */
+#define TFT_SPI_HZ  42000000 /* clk_peri 252 MHz / 6 = 42 MHz (at 150 MHz: / 4 = 37.5). Garbled picture: try 25000000 */
 #define TFT_MADCTL  0xA0     /* MY | MV: landscape, turned 180 degrees (as mounted) */
 #define TFT_INVERT  1        /* INVON for this IPS panel */
 #define TFT_BGR     0        /* 1 if red and blue are swapped */

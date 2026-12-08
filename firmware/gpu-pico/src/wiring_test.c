@@ -7,10 +7,12 @@
  *   colour should be on screen, so a wrong colour or a dark screen points at a wire.
  *
  * Stage 3, link to the S3 (core 0): the S3's wiring test drives this side.
- *   - FRAME (GP21) always copies the level on CS (GP17), BUSY (GP20) copies SCK (GP18).
+ *   Pins: board_pins.h (HALTZ_GPU_WIRING 2: CS GP5, SCK GP6, RX GP4, TX GP7; wiring 1: GP17,
+ *   GP18, GP16, GP19). FRAME is GP21 and BUSY GP20 in both.
+ *   - FRAME always copies the level on CS, BUSY copies SCK.
  *     The S3 drives CS and SCK as plain pins and reads them back over FRAME and BUSY.
  *   - SPI0 runs as a slave, mode 3 (CPOL=1, CPHA=1), 8 bits. Every block of 8 bytes that
- *     arrives on RX (GP16) is sent back inverted on TX (GP19) during the next block.
+ *     arrives on RX is sent back inverted on TX during the next block.
  *   - Once a second the console shows what arrived: edges seen on each line (sampled by a
  *     loop, so fast SPI clocks are undercounted) and the last block received.
  *
@@ -21,6 +23,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "hardware/clocks.h"
 #include "hardware/gpio.h"
 #include "hardware/pwm.h"
 #include "hardware/spi.h"
@@ -94,7 +97,7 @@ static void tft_init(void) {
     /* Backlight: PWM, ~1 kHz, start fully on. */
     gpio_set_function(PIN_TFT_BL, GPIO_FUNC_PWM);
     uint slice = pwm_gpio_to_slice_num(PIN_TFT_BL);
-    pwm_set_clkdiv(slice, 150.0f);
+    pwm_set_clkdiv(slice, (float)clock_get_hz(clk_sys) / 1e6f); /* 1 MHz ticks */
     pwm_set_wrap(slice, 999);
     pwm_set_gpio_level(PIN_TFT_BL, 1000);
     pwm_set_enabled(slice, true);

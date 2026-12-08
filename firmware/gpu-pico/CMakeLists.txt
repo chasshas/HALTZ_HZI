@@ -23,10 +23,38 @@ pico_sdk_init()
 
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../shared/haltz_proto haltz_proto)
 
+# Pins (src/board_pins.h): 2 = HDMI-ready wiring of docs/gpu-hdmi-3d-v1.md section 2,
+# 1 = the original wiring-v1 pins. Use 1 until the wires are moved.
+set(HALTZ_GPU_WIRING 2 CACHE STRING "GPU board wiring: 2 (HDMI-ready) or 1 (original)")
+set_property(CACHE HALTZ_GPU_WIRING PROPERTY STRINGS 1 2)
+# System clock (src/clock_setup.h): 252 MHz for HDMI (640 x 480 needs 252 Mbit/s per lane),
+# or the RP2350's standard 150 MHz.
+set(HALTZ_GPU_SYS_MHZ 252 CACHE STRING "GPU system clock in MHz: 252 or 150")
+set_property(CACHE HALTZ_GPU_SYS_MHZ PROPERTY STRINGS 150 252)
+if(HALTZ_GPU_SYS_MHZ EQUAL 252)
+    # SDK runtime init: PLL 12 MHz x 126 = 1512 MHz / 6 / 1; core voltage at least 1.15 V.
+    set(HALTZ_GPU_CLOCK_DEFS
+        SYS_CLK_HZ=252000000
+        PLL_SYS_VCO_FREQ_HZ=1512000000
+        PLL_SYS_POSTDIV1=6
+        PLL_SYS_POSTDIV2=1
+        SYS_CLK_VREG_VOLTAGE_AUTO_ADJUST=1
+        SYS_CLK_VREG_VOLTAGE_MIN=VREG_VOLTAGE_1_15)
+elseif(HALTZ_GPU_SYS_MHZ EQUAL 150)
+    set(HALTZ_GPU_CLOCK_DEFS SYS_CLK_HZ=150000000)
+else()
+    message(FATAL_ERROR "HALTZ_GPU_SYS_MHZ must be 150 or 252")
+endif()
+if(NOT (HALTZ_GPU_WIRING EQUAL 1 OR HALTZ_GPU_WIRING EQUAL 2))
+    message(FATAL_ERROR "HALTZ_GPU_WIRING must be 1 or 2")
+endif()
+message(STATUS "HALTZ GPU: wiring ${HALTZ_GPU_WIRING}, ${HALTZ_GPU_SYS_MHZ} MHz")
+
 # The GPU firmware (docs/gpu-protocol-v1.md). gpu_state/gpu_render/gpu_scenes are portable
 # C with PC tests in test/ (they build without the Pico SDK).
 add_executable(haltz_gpu
     src/main.c
+    src/clock_setup.c
     src/link.c
     src/tft.c
     src/gpu_state.c
@@ -34,12 +62,14 @@ add_executable(haltz_gpu
     src/gpu_scenes.c)
 target_compile_options(haltz_gpu PRIVATE -Wall -Wextra)
 target_compile_definitions(haltz_gpu PRIVATE
+    ${HALTZ_GPU_CLOCK_DEFS}
+    HALTZ_GPU_WIRING=${HALTZ_GPU_WIRING}
     PICO_STACK_SIZE=0x1000                 # core 0: 4 KB
     GPU_RENDER_IN_RAM=1                    # gpu_render.c runs from RAM, not the flash cache
     PICO_STDIO_USB_STDOUT_TIMEOUT_US=2000) # a stalled terminal must not stall the link
 target_link_libraries(haltz_gpu
     pico_stdlib pico_multicore
-    hardware_spi hardware_dma hardware_irq hardware_sync hardware_pwm
+    hardware_spi hardware_dma hardware_irq hardware_sync hardware_pwm hardware_vreg
     haltz_proto)
 # Console on both: the board's own USB port (no extra wires; also lets picotool reboot it
 # into BOOTSEL for flashing) and UART0 on GP0/GP1 (for a debug probe, if one is wired).
@@ -55,6 +85,7 @@ haltz_git_hash_header(haltz_gpu)  # build/haltz_generated/haltz_git_hash.h
 # TFT (stage 2), the link to the S3 (stage 3) and the probe UART (stage 6).
 add_executable(haltz_gpu_wiring src/wiring_test.c)
 target_compile_options(haltz_gpu_wiring PRIVATE -Wall -Wextra)
+target_compile_definitions(haltz_gpu_wiring PRIVATE HALTZ_GPU_WIRING=${HALTZ_GPU_WIRING}) # 150 MHz
 target_link_libraries(haltz_gpu_wiring
     pico_stdlib pico_multicore hardware_spi hardware_pwm
     haltz_proto)

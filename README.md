@@ -169,6 +169,19 @@ cmake --build firmware/gpu-pico/build
 Without the extension, set `PICO_SDK_PATH` to your SDK checkout first. The output is
 `firmware/gpu-pico/build/haltz_gpu.uf2` (plus `.elf` for the debug probe).
 
+Two CMake options pick the board setup (`docs/gpu-hdmi-3d-v1.md`, bring-up step 1):
+`HALTZ_GPU_WIRING` is 2 by default, the HDMI-ready pins (S3 link on GP4-GP7, TFT CS/DC/RST on
+GP9/GP8/GP26), or 1 for the original wiring-v1 pins. `HALTZ_GPU_SYS_MHZ` is 252 by default (the
+clock HDMI needs) or 150. Until the wires are moved, build for the original pins (the clock
+can already be tested at 252 MHz):
+
+```bash
+cmake -S firmware/gpu-pico -B firmware/gpu-pico/build -G Ninja -DHALTZ_GPU_WIRING=1
+```
+
+The options are cached in the build folder: switch back with `-DHALTZ_GPU_WIRING=2`. The
+banner (`v` on the console) shows the clocks, the core voltage, the flash clock and the pins.
+
 The GPU firmware implements `docs/gpu-protocol-v1.md`. After flashing it, the TFT shows a
 boot screen (version, a row of colour blocks to check the panel colours, "waiting for
 CPU...").

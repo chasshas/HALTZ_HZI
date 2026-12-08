@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 
+#include "hardware/clocks.h"
 #include "hardware/dma.h"
 #include "hardware/gpio.h"
 #include "hardware/pwm.h"
@@ -11,7 +12,7 @@
 #include "board_pins.h"
 #include "haltz/gpu.h"
 
-#define BL_WRAP 999 /* backlight PWM: 150 MHz / 150 / 1000 = 1 kHz */
+#define BL_WRAP 999 /* backlight PWM: 1 MHz ticks / 1000 = 1 kHz */
 
 static unsigned s_baud;
 static int s_dma = -1;
@@ -73,7 +74,7 @@ void tft_init(void) {
     /* Backlight off until the panel shows black (no flash of old panel memory). */
     gpio_set_function(PIN_TFT_BL, GPIO_FUNC_PWM);
     uint slice = pwm_gpio_to_slice_num(PIN_TFT_BL);
-    pwm_set_clkdiv(slice, 150.0f);
+    pwm_set_clkdiv(slice, (float)clock_get_hz(clk_sys) / 1e6f); /* 1 MHz ticks */
     pwm_set_wrap(slice, BL_WRAP);
     tft_backlight(0);
     pwm_set_enabled(slice, true);

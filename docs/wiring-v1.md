@@ -1,6 +1,7 @@
 # HALTZ wiring v1 (provisional)
 
-Status: draft, rev 6, 2026-11-21. Goes with architecture-v1.md. Pin choices are first proposals; change them freely at bring-up.
+Status: draft, rev 7, 2026-12-08. Goes with architecture-v1.md. Pin choices are first proposals; change them freely at bring-up.
+Rev 7: HDMI-ready pins for Pico #1 (gpu-hdmi-3d-v1.md section 2, "wiring 2"): the GPU firmware now builds for them by default. Stages 2 and 3 below still show the original pins ("wiring 1", build with `-DHALTZ_GPU_WIRING=1`) until the wires are moved; the moves are in the table at the end of stage 3.
 Rev 2: micro:bit stage removed; buzzers + RGB LED added on the ESP32.
 Rev 3: parts confirmed: buzzers are 3-pin modules with black sealed (magnetic) buzzers, the RGB LED is a module with resistors, the joystick is a wired thumbstick (KY-023 style). The user has resistors, transistors and diodes.
 Rev 4: buzzer modules are labelled GND / VCC / SIG. Keyboard confirmed BLE (HS6621CG).
@@ -70,6 +71,19 @@ Module labels vary; common ones shown. SCL/SDA here are SPI clock/data, not I2C.
 | RESET | GPIO21 | RUN, pin 30 | S3 -> Pico |
 | GND | GND | GND, pin 23 | |
 
+### Moving to wiring 2 (HDMI-ready, gpu-hdmi-3d-v1.md section 2)
+Seven wires move, all at the Pico #1 end. The S3 end, BUSY, FRAME, RESET and the TFT's SCK, MOSI, BL, VCC and GND stay.
+| Wire | From | To |
+|---|---|---|
+| Link MOSI (S3 GPIO11) | GP16, pin 21 | GP4, pin 6 |
+| Link CS (S3 GPIO10) | GP17, pin 22 | GP5, pin 7 |
+| Link SCK (S3 GPIO12) | GP18, pin 24 | GP6, pin 9 |
+| Link MISO (S3 GPIO13) | GP19, pin 25 | GP7, pin 10 |
+| TFT CS | GP13, pin 17 | GP9, pin 12 |
+| TFT DC / RS | GP14, pin 19 | GP8, pin 11 |
+| TFT RES / RST | GP15, pin 20 | GP26, pin 31 |
+Then flash the default build (wiring 2) and check: TFT boot screen, link up, S3 stress test at 10 MHz. GP12-GP19 are then free for the HDMI cable.
+
 ## Stage 4: ESP32-S3 <-> ESP32 DevKit V1 I/O board (S3 UART1, ESP32 UART2)
 | S3 | ESP32 |
 |---|---|
@@ -136,7 +150,7 @@ The probe does not power Pico #1; Pico #1 keeps its own USB.
 
 ## Spare pins after all stages
 - S3: GPIO1, 2, 47, 39-42 (39-42 are JTAG pins, free while using USB for debugging). UART2 is free.
-- Pico #1: GP2-9, GP12, GP26-28.
+- Pico #1: GP2-9, GP12, GP26-28 (wiring 1); GP2, GP3, GP28 and GP27 (wiring 2, with HDMI on GP12-19).
 - ESP32: GPIO4, 13, 14, 22, 23, 27, 33, 39 (39 is input-only).
 
 ## Wire count (approx.)

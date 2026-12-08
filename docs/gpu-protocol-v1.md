@@ -5,6 +5,7 @@ Rev 2: strip rendering decided; GPU firmware written (section 6).
 Rev 3: S3 driver written (section 7).
 Covers how the S3 talks to the Pico GPU over the SPI link: transport rules, boot handshake, the picture model, and every message.
 The single source of truth for IDs and sizes is `shared/haltz_proto/include/haltz/msg_ids.def`; constants and bit layouts are in `haltz/gpu.h`. This document explains them.
+Next (proposal, not built yet): gpu-hdmi-3d-v1.md adds HDMI output with two frame buffers, a 3D layer (messages 0x34-0x3C, layer bit 4) and new Pico pins; this document stays valid for everything else.
 Two points differ from architecture-v1: the GPU does not keep a double-buffered RGB565 frame (decided), and drawing commands get no ACK (open question 2).
 
 ## Design goals
@@ -19,7 +20,7 @@ Two points differ from architecture-v1: the GPU does not keep a double-buffered 
 | Setting | Value | Why |
 |---|---|---|
 | SPI mode | 3 (CPOL=1, CPHA=1), MSB first, 8-bit | Proven by the wiring test. In mode 3 the Pico's SPI slave keeps working while CS stays low for many bytes |
-| Clock | Start at 4 MHz, target 10 MHz | The Pico's SPI slave needs clk_peri >= 12 x SCK: 150 MHz / 12 = 12.5 MHz max. 10 MHz = 80 MHz / 8 on the S3 |
+| Clock | Start at 4 MHz, target 10 MHz | The Pico's SPI slave needs clk_peri >= 12 x SCK: 150 MHz / 12 = 12.5 MHz max (21 MHz at the 252 MHz of gpu-hdmi-3d-v1). 10 MHz = 80 MHz / 8 on the S3 |
 | Transaction | CS low, 1 to 4096 bytes, CS high | `HALTZ_GPU_MAX_XFER`. One S3 DMA buffer |
 | Filler | 0x00 | Never SYNC. Also what a dead or reset line reads |
 

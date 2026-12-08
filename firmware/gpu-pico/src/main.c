@@ -26,6 +26,7 @@
 #endif
 
 #include "board_pins.h"
+#include "clock_setup.h"
 #include "gpu_render.h"
 #include "gpu_scenes.h"
 #include "gpu_state.h"
@@ -390,6 +391,9 @@ static void print_banner(void) {
     printf(" HALTZ GPU\n");
     printf(" protocol v%u, git %s\n", (unsigned)HALTZ_PROTO_VERSION, HALTZ_GIT_HASH);
     printf("==========================================\n");
+    clock_report();
+    printf("pins: wiring %d (link SPI0 on GP%d-GP%d, TFT CS/DC/RST GP%d/GP%d/GP%d)\n",
+           HALTZ_GPU_WIRING, PIN_LINK_RX, PIN_LINK_TX, PIN_TFT_CS, PIN_TFT_DC, PIN_TFT_RST);
     if (g_tft_ready) {
         printf("tft: SPI1 at %u Hz, panel ready\n", tft_spi_hz());
     } else {
