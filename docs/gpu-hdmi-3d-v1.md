@@ -233,9 +233,9 @@ Tests (`firmware/gpu-pico/test`, PC):
 | Part | Files | Branch |
 |---|---|---|
 | Contract: IDs, structs, state layout, `gpu_3d.h` | `msg_ids.def`, `gpu.h`, `gpu_msgs.h`, `gpu_state.h`, `gpu_3d.h` | main (48ebda3) |
-| Message pack/unpack, 3D state, `gpu_state_check` | `gpu_msgs.c`, `gpu_state.c`, `test_state3d.c` | 3d-protocol-state |
-| Compositor in palette indices, 3D slot | `gpu_render.c/.h`, `test_render.c`, `render_reference.c/.h` | 3d-compositor |
-| Rasteriser | `gpu_3d.c`, `test_3d.c` | 3d-rasterizer |
+| Message pack/unpack, 3D state, `gpu_state_check` | `gpu_msgs.c`, `gpu_state.c`, `test_state3d.c` | claude/3d-protocol-state-2e272b |
+| Compositor in palette indices, 3D slot | `gpu_render.c/.h`, `test_render.c`, `render_reference.c/.h` | claude/3d-compositor-0a7cd5 |
+| Rasteriser | `gpu_3d.c`, `test_3d.c` | claude/3d-rasterizer-871741 |
 | S3 driver, replay, VM calls, gen_mesh, CUBE3D | `cpu-s3/src/gpu*.c`, `vm_sys.c`, `vm.c`, `gen_mesh.py`, `cube3d.s` | 3d-s3-vm |
 | HDMI scanout, test firmware, frame buffers + mirror, 3D demo | `hdmi.c`, `hdmi_test.c`, `screen_hdmi.c`, `gpu_scene3d.c`, `main.c`, `CMakeLists.txt` | hdmi-test, hdmi-fb (on top of hdmi-test) |
 
