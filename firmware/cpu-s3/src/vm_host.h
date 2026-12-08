@@ -14,6 +14,7 @@
 #include "con_term.h"
 #include "haltz/vm.h"
 #include "io_keys.h"
+#include "mifare.h"
 
 #define VM_KEY_QUEUE 16 /* key presses waiting for SYS KEY_GET */
 
@@ -25,6 +26,7 @@ typedef struct {
     uint32_t frames;      /* SYS FRAME count */
     uint8_t cart_type;    /* haltz_cart_type_t of the image that started the program */
     uint16_t save_size;   /* bytes in the save area; 0 = none (built-in program, no card) */
+    mifare_card_t card;   /* the card the program came from (save_size > 0) */
 } vm_host_t;
 
 /* The system call handler (haltz_vm_sys_fn); user is the vm_host_t. Runs in the VM task. */

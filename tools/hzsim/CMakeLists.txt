@@ -23,6 +23,7 @@ add_executable(hzsim
     hzsim.c
     sim_gpu.c
     sim_io.c
+    sim_cart.c
     shim.c
     # CPU firmware (unchanged)
     ${CPU}/src/vm_task.c

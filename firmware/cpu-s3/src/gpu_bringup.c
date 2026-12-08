@@ -38,6 +38,8 @@
 #include "gpu.h"
 #include "haltz/msgs.h"
 #include "io_bringup.h"
+#include "burn_rx.h"
+#include "cart_slot.h"
 #include "vm_builtin.h"
 #include "vm_task.h"
 
@@ -409,6 +411,166 @@ static void vm_program_start(size_t index) {
     }
 }
 
+/* ---- cartridge slot (cart_slot.c) -------------------------------------------------------- */
+
+static cart_t s_cart;               /* the card read last; a program from it runs from here */
+static bool s_card_program;         /* the running program came from s_cart's card */
+static int64_t s_card_next_check;
+static int s_card_misses;
+static int64_t s_burn_armed_until;  /* 'w' pressed once: a second press before this writes */
+
+static const char *cart_err_name(haltz_err_t err) {
+    switch (err) {
+    case HALTZ_OK: return "OK";
+    case HALTZ_ERR_BUSY: return "no card";
+    case HALTZ_ERR_BAD_CRC: return "can't read it cleanly, or the image is damaged";
+    case HALTZ_ERR_BAD_VALUE: return "not a HALTZ cartridge, or the sector key was refused";
+    case HALTZ_ERR_VERSION: return "a HALTZ card of another format";
+    case HALTZ_ERR_NO_SPACE: return "too big for a card";
+    default: return "error";
+    }
+}
+
+static void cart_print_uid(const mifare_card_t *c) {
+    printf("UID");
+    for (int i = 0; i < c->uid_len; i++) {
+        printf(" %02X", c->uid[i]);
+    }
+    printf(" (SAK 0x%02X%s)", c->sak, c->sak == 0x08 ? ", MIFARE Classic 1K" : "");
+}
+
+static void cart_help(void) {
+    if (cart_slot_ready()) {
+        printf("cart: u read the card (a CODE program runs), w w write HELLO to the card\n");
+    }
+}
+
+static void cart_start(void) {
+    esp_err_t err = cart_slot_start();
+    if (err == ESP_OK) {
+        printf("cart: RC522 ready (version 0x%02X)\n", cart_slot_version());
+    } else {
+        printf("cart: no RC522 (%s): wiring-v1 stage 1\n", esp_err_to_name(err));
+    }
+}
+
+/* 'u': read the card; a CODE program starts. Returns true if a program was started. */
+static bool cart_read_and_run(void) {
+    haltz_err_t err = cart_slot_read(&s_cart);
+    if (err != HALTZ_OK && err != HALTZ_ERR_BAD_VALUE && err != HALTZ_ERR_VERSION) {
+        printf("cart: %s\n", cart_err_name(err));
+        return false;
+    }
+    printf("cart: ");
+    cart_print_uid(&s_cart.card);
+    if (err != HALTZ_OK) {
+        printf(": %s\n", cart_err_name(err));
+        return false;
+    }
+    static const char *const types[] = {"CODE", "KEY", "DATA"};
+    const haltz_cart_header_t *h = &s_cart.header;
+    printf("\n      \"%s\", %s, %u bytes, CRC OK\n", h->title,
+           h->type < 3 ? types[h->type] : "?", h->length);
+    if (h->type != HALTZ_CART_CODE) {
+        printf("cart: only CODE cards run for now (KEY needs the flash store)\n");
+        return false;
+    }
+    screen_take();
+    err = vm_run_card(s_cart.image, s_cart.image_len, &s_cart.card);
+    if (err != HALTZ_OK) {
+        printf("vm: can't start %s (error %d)\n", h->title, (int)err);
+        screen_give_back();
+        return false;
+    }
+    s_card_program = true;
+    s_card_misses = 0;
+    s_card_next_check = esp_timer_get_time() + 500000;
+    return true;
+}
+
+/* A burn line from the PC (tools/hzburn.py): c is its first byte. Reads the rest at full
+ * speed (the main loop takes one key per pass), burns, and answers with one "burn: " line. */
+static burn_rx_t s_burn;
+
+static void burn_from_pc(int c) {
+    if (burn_rx_feed(&s_burn, c) != BURN_RX_MORE) {
+        return;
+    }
+    int64_t last = esp_timer_get_time();
+    burn_rx_result_t r = BURN_RX_MORE;
+    while (r == BURN_RX_MORE) {
+        c = read_key();
+        if (c == EOF) {
+            if (esp_timer_get_time() - last > 2000000) {
+                burn_rx_init(&s_burn);
+                printf("burn: error: the line from the PC stopped\n");
+                return;
+            }
+            vTaskDelay(1);
+            continue;
+        }
+        last = esp_timer_get_time();
+        r = burn_rx_feed(&s_burn, c);
+    }
+    if (r != BURN_RX_DONE) {
+        printf("burn: error: the line from the PC was broken (or not a valid image)\n");
+        return;
+    }
+    haltz_cart_header_t h;
+    haltz_cart_header_unpack(s_burn.image, &h);
+    mifare_card_t card;
+    haltz_err_t err = cart_slot_burn(s_burn.image, s_burn.len, &card);
+    if (err != HALTZ_OK) {
+        printf("burn: error %d: %s\n", (int)err, cart_err_name(err));
+        return;
+    }
+    printf("burn: OK \"%s\", %u bytes, card", h.title, h.length);
+    for (int i = 0; i < card.uid_len; i++) {
+        printf(" %02X", card.uid[i]);
+    }
+    printf("\n");
+}
+
+/* While a program from a card runs: pulling the card halts it (architecture-v1
+ * "Cartridges"), like the BOOT button. Two misses in a row, 250 ms apart, so one lost answer
+ * doesn't stop a game. The monitor decides what's next. */
+static void cart_watch(void) {
+    int64_t now = esp_timer_get_time();
+    if (!s_card_program || now < s_card_next_check) {
+        return;
+    }
+    s_card_next_check = now + 250000;
+    haltz_err_t err = cart_slot_present(&s_cart.card);
+    s_card_misses = err == HALTZ_OK ? 0 : s_card_misses + 1;
+    if (s_card_misses == 2) { /* continuing from the monitor without the card halts again */
+        printf("cart: card %s: halting the program\n",
+               err == HALTZ_ERR_BAD_VALUE ? "swapped" : "pulled");
+        vm_halt();
+        s_card_misses = 0;
+    }
+}
+
+/* 'w' twice: write the built-in HELLO program to the card in the slot (the burner, for
+ * testing: blocks 1-2 and the body blocks it needs are overwritten; nothing else). */
+static void cart_burn_key(void) {
+    int64_t now = esp_timer_get_time();
+    if (now > s_burn_armed_until) {
+        s_burn_armed_until = now + 5000000;
+        printf("cart: press w again within 5 s to write HELLO to the card in the slot\n"
+               "      (its blocks 1-2 and the body blocks are overwritten)\n");
+        return;
+    }
+    s_burn_armed_until = 0;
+    mifare_card_t card;
+    haltz_err_t err = cart_slot_burn(vm_builtins[0].image, vm_builtins[0].len, &card);
+    printf("cart: writing %s: %s\n", vm_builtins[0].title, cart_err_name(err));
+    if (err == HALTZ_OK) {
+        printf("cart: ");
+        cart_print_uid(&card);
+        printf(" now holds %s; u reads and runs it\n", vm_builtins[0].title);
+    }
+}
+
 /* ---- main loop --------------------------------------------------------------------------- */
 
 static bool s_usb_keys;
@@ -458,6 +620,8 @@ void gpu_bringup_run(void) {
     printf("keys: s stats, f 4/10 MHz, r reset GPU,\n      t stress test, g demo\n");
     io_bringup_help();
     vm_help();
+    cart_start();
+    cart_help();
 
     stress_t stress = {0};
     int64_t next_update = 0;
@@ -473,12 +637,22 @@ void gpu_bringup_run(void) {
             screen_give_back(); /* the program ended */
         }
         vm_was_active = vm_on;
+        if (!vm_on) {
+            s_card_program = false;
+        }
         if (vm_on) {
             if (c != EOF) {
                 vm_console_key(c); /* h c n x d: the monitor */
             }
+            if (vm_get_state() == VM_RUNNING) {
+                cart_watch();
+            }
             io_bringup_poll(false); /* keys and the stick go to the program */
             vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+        if (c == 'H') { /* "HZB1:...": a burn line from the PC */
+            burn_from_pc(c);
             continue;
         }
         if (c >= '1' && c <= '9' && (size_t)(c - '1') < vm_builtin_count) {
@@ -508,6 +682,14 @@ void gpu_bringup_run(void) {
         case 'g':
             demo_run();
             break;
+        case 'u':
+            if (cart_read_and_run()) {
+                vm_was_active = true;
+            }
+            break;
+        case 'w':
+            cart_burn_key();
+            break;
         case EOF:
         case '\r':
         case '\n':
@@ -517,6 +699,7 @@ void gpu_bringup_run(void) {
                 printf("keys: s stats, f 4/10 MHz, r reset GPU,\n      t stress test, g demo\n");
                 io_bringup_help();
                 vm_help();
+                cart_help();
             }
             break;
         }
