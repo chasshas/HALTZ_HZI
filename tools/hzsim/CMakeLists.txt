@@ -24,6 +24,7 @@ add_executable(hzsim
     sim_gpu.c
     sim_io.c
     sim_cart.c
+    sim_save.c
     shim.c
     # CPU firmware (unchanged)
     ${CPU}/src/vm_task.c
@@ -33,6 +34,7 @@ add_executable(hzsim
     ${CPU}/src/io_cmds.c
     ${CPU}/src/con_term.c
     ${CPU}/src/io_keys.c
+    ${CPU}/src/launcher.c
     # GPU firmware: picture state and renderer
     ${GPU}/src/gpu_state.c
     ${GPU}/src/gpu_render.c
@@ -50,6 +52,8 @@ target_include_directories(hzsim PRIVATE
     ${GPU}/src
     ${IO}/main)
 target_link_libraries(hzsim PRIVATE haltz_proto SDL2::SDL2 Threads::Threads)
+# HZI+ (docs/hziplus-v1.md): the sim has no card slot anyway; saves go to sim_save.c.
+target_compile_definitions(hzsim PRIVATE HALTZ_PLUS=1)
 if(NOT APPLE AND NOT WIN32)
   target_link_libraries(hzsim PRIVATE m)
 endif()

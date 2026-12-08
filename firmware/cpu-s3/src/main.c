@@ -22,7 +22,8 @@
  * driver (gpu.c) and the console task start right after the banner, so the self-test lines
  * show on the screen. The I/O link driver (io.c) starts with them: it resets the I/O board
  * and does its handshake in the background. Then the bring-up screen runs (gpu_bringup.c and
- * io_bringup.c; docs/gpu-protocol-v1.md section 9, docs/io-protocol-v1.md section 11).
+ * io_bringup.c; docs/gpu-protocol-v1.md section 9, docs/io-protocol-v1.md section 11), or in
+ * the HZI+ build (-DHALTZ_PLUS=1, env cpu_plus) the launcher (plus_run.c, docs/hziplus-v1.md).
  */
 #include <inttypes.h>
 #include <stdbool.h>
@@ -44,6 +45,8 @@
 #include "console.h"
 #include "gpu.h"
 #include "io.h"
+#include "plus_config.h"
+#include "plus_run.h"
 #include "vm_task.h"
 #include "haltz/board_ids.h"
 #include "haltz/msgs.h"
@@ -66,7 +69,7 @@
 static void print_banner(void) {
     printf("\n");
     printf("========================================\n");
-    printf(" HALTZ CPU\n");
+    printf(HALTZ_PLUS ? " HZI+ (HALTZ CPU, exhibition build)\n" : " HALTZ CPU\n");
     printf(" protocol v%u, git %s, ESP-IDF %s\n", (unsigned)HALTZ_PROTO_VERSION, HALTZ_GIT_HASH,
            esp_get_idf_version());
     printf("========================================\n");
@@ -311,7 +314,11 @@ void gpu_bringup_run(void); /* gpu_bringup.c, never returns */
  * the other system services (architecture-v1); the stack is internal RAM. */
 static void console_task(void *arg) {
     (void)arg;
+#if HALTZ_PLUS
+    plus_run(); /* the launcher: docs/hziplus-v1.md */
+#else
     gpu_bringup_run();
+#endif
     vTaskDelete(NULL);
 }
 

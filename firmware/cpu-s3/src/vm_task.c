@@ -25,6 +25,7 @@
 #include "gpu.h"
 #include "haltz/cart.h"
 #include "io.h"
+#include "plus_config.h"
 #include "vm_host.h"
 
 #define VM_TASK_STACK   8192
@@ -224,10 +225,15 @@ static void begin(const uint8_t *image, size_t len, const mifare_card_t *card) {
     s_host.frames = 0;
     s_host.cart_type = h.type;
     s_host.save_size = 0; /* built-in program: no card */
+    s_host.save_flash = false;
+    memcpy(s_host.title, h.title, sizeof s_host.title);
     memset(&s_host.card, 0, sizeof s_host.card);
     if (card != NULL) { /* from a card: its save area belongs to the program */
         s_host.save_size = HALTZ_CART_SAVE_LEN;
         s_host.card = *card;
+    } else if (HALTZ_FLASH_SAVES) { /* HZI+: a save area in flash, found by the title */
+        s_host.save_size = HALTZ_CART_SAVE_LEN;
+        s_host.save_flash = true;
     }
     s_run_us = 0;
     s_mon_shown = false;

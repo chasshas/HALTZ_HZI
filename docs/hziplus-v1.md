@@ -1,0 +1,215 @@
+# HZI+ v1: the exhibition build of HALTZ (proposal)
+
+Status: draft, rev 1, 2026-12-09. Section 2 (no cartridges) is built and runs in hzsim; the rest is a
+proposal. Pins and circuits: wiring-plus-v1.md.
+Decided 2026-12-09: HALTZ goes on show. The exhibition version is called **HZI+**. It keeps the
+four boards and the protocol rules, and adds what a visitor needs to *see* the computer work:
+1. No cartridges: every program is built into the S3's flash.
+2. The computer is split into modules you can point at: CPU, GPU, I/O, keyboard.
+3. LEDs on the wires between the modules, and a speed knob on every module, so a visitor can
+   slow one module down and watch what it does (down to single bits on the wires).
+4. A wired keyboard made of three 4x4 key matrices plus loose push buttons.
+
+Decisions taken with the user:
+- The wire LEDs show **real bits**: the bus can go slow enough (a few bits per second) to follow
+  each bit by eye. This needs a bit-banged link mode and protocol v5 (section 5).
+- Cartridge reader and Bluetooth keyboard stay in the code **as build options**. HZI (the
+  original) still builds and runs unchanged; HZI+ is a build variant, not a fork.
+- Keypads on hand: two tact-switch modules and one membrane pad, all plain 8-pin 4x4 matrices
+  without diodes, plus about 20 loose tact switches.
+- Keyboard controller board: not decided. Recommended: Pico 2 W #2 (section 4).
+
+## 0. Feasibility in short
+| Change | Verdict | Why |
+|---|---|---|
+| No cartridges | Easy | `vm_builtin.c` (written by `tools/gen_vm_builtin.py`) already builds whole program images into the firmware. A launcher menu replaces the card slot; saves go to NVS, so the LittleFS download is not needed. The RC522's five S3 pins come free. |
+| Modules | Easy, mostly mechanical | The firmware is already one project per board. A module is a board plus its knob, LEDs, label and connectors. |
+| Wire LEDs + speed knobs | Doable, the biggest job | Today's link health checks reset a peer that is slow (GPU: BUSY 200 ms, no STATUS 1 s, no FRAME 500 ms; I/O: nothing for 1.5 s). Slowing a module on purpose needs protocol v5, so all boards get re-flashed. The S3's hardware SPI can't go below about 78 kHz (register check below), so visible bits need bit-banging. |
+| Matrix keyboard | Doable, needs one more board | The I/O ESP32 has 8 free pins; 48 keys as 4 rows x 12 columns need 16. A keyboard module scans the keys and talks to the I/O board, which forwards the keys as the usual IO_KEYS: the S3 doesn't change. |
+
+S3 SPI clock limit: `SPI_CLKDIV_PRE` is 4 bits (divide by up to 16) and `SPI_CLKCNT_N` 6 bits
+(up to 64), so the slowest hardware clock is 80 MHz / 1024, about 78 kHz (ESP-IDF register header
+`soc/esp32s3/register/soc/spi_reg.h`). The Pico's SPI slave has no lower limit: it is clocked by SCK.
+
+## 1. Build variant
+- S3: PlatformIO env `cpu_plus` (extends `cpu`) with `-DHALTZ_PLUS=1` (built 2026-12-09).
+- Pico GPU: CMake option `HALTZ_PLUS` (OFF by default). I/O ESP32: env `io_plus`.
+  Keyboard: its own firmware (section 4), only used by HZI+.
+- Banner and boot screen say "HZI+" in the plus build. `HALTZ_PROTO_VERSION` is shared, so once
+  v5 lands both builds speak v5.
+
+## 2. No cartridges
+Built 2026-12-09 (runs in hzsim; not yet run on the board).
+- The cartridge files (`rc522.c`, `mifare.c`, `cart_card.c`, `cart_slot.c`, `burn_rx.c`) are still
+  compiled in both builds, but HZI+ never starts them (no card polling, no "card pulled = halt",
+  no burner: keys `u`, `w w` and the PC burner are not there) and the linker drops them.
+- **Launcher** (`launcher.c`, the architecture's boot step 4 without "INSERT CARTRIDGE"): a list of
+  `vm_builtins[]`: up / down + Enter or Space, or the number keys 1-9 and 0. After a program ends its
+  last picture stays with "Program ended. Press any key." The same file runs in hzsim. Each entry has
+  a one-line description, kept next to the program's name in `tools/gen_vm_builtin.py`. There is no
+  624-byte limit any more, only the VM's 64 KB.
+- **The plus build's main loop** is `plus_run.c` (in place of the bring-up screen `gpu_bringup.c`):
+  the console log keeps recording but is held off the screen; keyboard keys go to the launcher or
+  the running program; on the USB console the digits start programs and h c n x d drive the monitor.
+- **Saves** (`save_store.h`): SAVE_READ / SAVE_WRITE keep their meaning and the 96-byte size of the
+  card save area. A program that isn't from a card gets an area in NVS (`save_nvs.c`, namespace
+  `save`, key "sv" + the FNV-1a hash of the title in hex, since NVS keys are at most 15 characters).
+  A new area reads as zeros. CART_INFO answers the image's type (CODE) and save size 96. The `nvs`
+  partition (24 KB) holds them; `storage` stays free. hzsim keeps them in memory, or in a file with
+  `-s FILE`. New built-in program VISITORS (`tools/vm-examples/visitors.s`) counts its runs there.
+- Switches: `plus_config.h`: `HALTZ_PLUS` (0 unless the build sets it), `HALTZ_FLASH_SAVES`
+  (follows `HALTZ_PLUS`). hzsim is built with `HALTZ_PLUS=1`.
+
+## 3. Modules
+| Module | Board | On the module |
+|---|---|---|
+| CPU | ESP32-S3 | power button, CPU speed knob, bus speed knob, front panel (8 LEDs), STEP button, RUN/HALT LED |
+| GPU | Pico 2 W #1 | TFT, HDMI out, GPU speed knob |
+| I/O | ESP32 DevKit V1 | thumbstick, knob (stays a program input), RGB LED, two buzzers, I/O speed knob |
+| Keyboard | Pico 2 W #2 (recommended) | three key pads, loose keys, scan speed knob |
+- Each module sits on its own base plate with a printed label. Links between modules are cables
+  with keyed connectors; every cable carries GND (wiring-v1 rule 2 still holds: all grounds joined).
+- A **link bar** sits in the middle of each cable: a strip of perfboard with one LED and resistor
+  per signal and the signal names printed next to them (circuits: wiring-plus-v1.md).
+- LED colours per link: GPU link yellow, I/O link green, keyboard link orange, reset lines red (no blue or white: they need about 3 V and stay dark on 3.3 V signals).
+- Power: one powered USB hub with a single switch (wiring-v1 rule 1 still holds: never join VBUS).
+
+## 4. Keyboard module
+### Board
+Recommended: **Pico 2 W #2**. 3.3 V logic, 26 GPIOs, 3 ADC inputs, Pico SDK already in the repo.
+At the exhibition it isn't needed as a debug probe; during development Pico #1 can be flashed by
+UF2 as now. Fallback: the Arduino UNO (20 pins: 16 for the matrix leaves room for only two loose
+keys, and its 5 V TX needs a 1 k / 2 k divider into the ESP32). The WEMOS D1 R1 (ESP8266) and
+micro:bit don't have enough easy pins.
+
+### Matrix
+- The three pads become one matrix of **4 rows x 12 columns**: each pad's row pins are joined
+  to the other pads' row pins; each pad keeps its own 4 columns. 16 pins, 48 keys.
+- Scanning: one column at a time is driven LOW, the others are released (input); rows are inputs
+  with pull-ups. A pressed key pulls its row LOW while its column is driven.
+- **Ghosting**: no pad has diodes, so three keys on the corners of a rectangle make the fourth
+  corner look pressed. Two answers:
+  1. The keys that are held together with others (Shift, Ctrl, Fn, Space, HALT, MENU) are loose
+     tact switches, each on its own GPIO, outside the matrix. Then "modifiers + any two matrix
+     keys" can never ghost.
+  2. The firmware rejects a scan where three matrix keys form a rectangle corner (the standard
+     check) and keeps the previous state for those keys.
+- HALT is a red key of its own. It replaces Ctrl+Alt+Backspace (that combo still works on a
+  Bluetooth keyboard in builds that have one).
+
+### Layout (48 matrix keys + 6 loose keys)
+- Membrane pad (printed 1 2 3 A / 4 5 6 B / 7 8 9 C / * 0 # D): digits where they are printed;
+  A B C D = up / down / left / right; * = Esc; # = Enter.
+- Tact pad 1 and 2 (32 keys): the 26 letters, then Backspace, Tab, `.`, `,`, `-`, `/`. Labels are
+  stickers.
+- Loose keys: Shift, Ctrl, Fn, Space, MENU, HALT.
+- Fn layer: digits give `! @ # $ % ^ & * ( )`, letters give the other punctuation (`; ' [ ] = \`
+  and so on, final table in the firmware), arrows give Home / End / PgUp / PgDn.
+- Shift, Ctrl and Fn are also **sticky**: tap once and the next key gets them. Easier for
+  visitors, who press one key at a time.
+
+### Keyboard link (keyboard -> I/O board)
+- UART at 115200 8N1, same frame format as every link (`SYNC 0xA5 | TYPE | LEN | PAYLOAD | CRC8`),
+  keyboard TX -> ESP32 UART1 RX. A second wire back (ESP32 TX -> keyboard RX) carries LINK_RATE
+  and HELLO answers; the I/O board can reset the keyboard (ESP32 GPIO -> Pico RUN, open-drain).
+- Messages (new range 0x70-0x7F for the keyboard link, appended to `msg_ids.def`; 0x40-0x6F is the I/O link's):
+  - `KB_KEYS` (0x70): exactly the IO_KEYS payload (modifier byte + up to 10 HID usages). Sent on
+    every change and every 250 ms. The I/O board merges it with the Bluetooth keyboard (if that
+    build has one) and sends the usual IO_KEYS to the S3.
+  - `KB_STATUS` (0x7F): uptime, scan rate, ghost rejects, CRC errors. Every 250 ms.
+  - HELLO / ACK / NAK / LINK_RATE / SPEED as on the other links (board id `HALTZ_BOARD_KBD`, new).
+- The S3 sees keys exactly as before: `io_keys.c` and VM programs don't change.
+
+## 5. Speed knobs and visible links
+### Five knobs
+Each knob is read by its own module and sets that module's "clock". All are 10 k pots on an ADC
+input, read as 0-255 with the same smoothing as the existing knob. Curves are logarithmic.
+| Knob | Read by | What it slows | Range |
+|---|---|---|---|
+| CPU | S3 | VM instructions per second | 0-7: paused (STEP runs one instruction); then 1 to 100 000 ips; 248-255: full speed |
+| GPU | Pico #1 | GPU commands executed per second | 0-7: 1 per 2 s; then 0.5 to 20 000 per s; 248-255: full speed |
+| I/O | ESP32 | input sampling and event rate, tune tempo, LED effect speed | 0.1x to 1x |
+| Keyboard | keyboard | column steps per second | 2 to 2 000 per s (full: one whole scan per 6 ms) |
+| Bus | S3 | bit rate of the GPU, I/O and keyboard links | see below |
+The original knob on the I/O board (GPIO36) keeps its job as a program input (paddle, volume).
+
+What a visitor sees:
+- CPU slow: the front panel counts through the program; the screen updates one draw at a time.
+- GPU slow: its receive ring fills, **BUSY lights up and the CPU waits**: flow control you can see.
+  Sound and keys still work, because they don't go through the GPU.
+- I/O slow: the stick lags, tunes play slower.
+- Keyboard slow: the column LEDs walk across the matrix; pressing a key lights its row only when
+  the scan reaches its column.
+
+### Bus knob: three ranges
+| Range | Knob | GPU link (SPI) | I/O and keyboard links (UART) | What the LEDs show |
+|---|---|---|---|---|
+| FAST | 240-255 | 10 MHz (as now) | 115 200 baud | steady glow while busy |
+| SLOW | 120-239 | 78 kHz .. 10 MHz, hardware | 1 200 .. 115 200 baud, hardware | flicker per message |
+| VISIBLE | 0-119 | 2 .. 50 bit/s, S3 bit-bangs SCK/MOSI/CS and reads MISO | 2 .. 50 bit/s, software UART at both ends | every bit |
+- The keyboard link follows the I/O link: the I/O board passes the rate on.
+- At VISIBLE speed a normal frame takes minutes. A built-in **BUS DEMO** program sends tiny
+  messages only (one character per key, one beep), so the whole path key -> keyboard link -> I/O ->
+  CPU -> GPU link -> screen can be followed by eye.
+
+### Protocol v5 (shared by every link)
+1. `LINK_RATE` (0x04, S3 -> peer, 5 bytes: `mode` 0 FAST / 1 SLOW / 2 VISIBLE, `bits_per_s` u32).
+   The peer ACKs at the old rate; both switch right after the ACK. On the GPU link the Pico only
+   notes the mode (it is the SPI slave and follows any clock); on UART links both ends switch.
+2. **Fallback**: a link always comes up at FAST (HELLO, handshake, replay). If no good frame
+   arrives for max(3 s, 4 x the longest frame time at the new rate), both ends go back to FAST on
+   their own, and the S3 starts a new handshake.
+3. `SPEED` (0x05, peer -> S3, 4 bytes: `knob` u8, `flags` u8 (bit 0 = paused), `work_per_s` u16
+   with 0 = paused, 0xFFFF = full speed). Sent when the knob moves and with every STATUS.
+4. **Health deadlines scale.** The S3 keeps each check, but the deadline becomes
+   `base x slow_factor + time to send the longest expected frame at the current bit rate`, where
+   `slow_factor` comes from the peer's SPEED. Housekeeping is never slowed: the GPU and I/O boards
+   answer STATUS_REQ and send STATUS outside the throttle, so only the bus rate delays them.
+5. **BUSY, FRAME and RESET are side wires**, not bus bits: they keep their timing at every bus
+   rate. In VISIBLE mode the S3 relies on them for GPU health (BUSY stuck = scaled deadline;
+   FRAME after PRESENT = scaled deadline) and sends STATUS_REQ only every 60 s.
+6. VISIBLE mode on the GPU link: poll transactions shrink from 64 to 4 bytes, and the S3 polls only
+   when it expects an answer.
+7. `HALTZ_PROTO_VERSION` 4 -> 5. All boards are re-flashed together.
+
+### Front panel (CPU module)
+- 8 LEDs show the low byte of the VM's PC (default; the S3 console can switch them to the opcode).
+- STEP button: with the CPU knob at "paused", each press runs one instruction (the monitor's
+  single step, vm-v1.md). RUN/HALT LED: green running, red halted (the S3 board's RGB LED).
+
+## 6. More for the exhibition
+In order of value:
+1. **Runs unattended.** Power on -> launcher. No input for 2 minutes -> attract mode: the demo
+   programs take turns (CUBE3D, PLAY, BUS DEMO), any key returns to the launcher. Link recovery is
+   already automatic.
+2. **Status line** on the screen's bottom row: every module's speed and messages per second
+   (from the counters the GPU and I/O boards already send). Turning a knob changes the numbers.
+3. **HDMI to a big monitor.** The firmware is written (gpu-hdmi-3d-v1.md) but has not run on the
+   board yet, and it needs the seven-wire move to wiring 2. Do this bring-up well before the show.
+4. **Signage**: a printed block diagram of the modules and links, with the LED names. Attract mode
+   can show the same diagram on the monitor.
+5. **Visitor-proof**: no flash-writing keys in the plus build; the power button turns off only on a
+   long press; HALT and MENU always bring back the launcher.
+
+## 7. Build order
+Each step is tested on the PC first (hzsim, PC tests), then on the boards.
+1. Documents (this one, wiring-plus-v1.md).
+2. S3 plus build, launcher, NVS saves (hzsim shows the launcher).
+3. Module throttles and protocol v5 (SPEED, scaled deadlines), CPU knob, front panel, STEP.
+4. Keyboard module: firmware (scanner and ghost check tested on the PC), keyboard link, I/O board
+   merge.
+5. Bus knob: SLOW (hardware clock steps), then VISIBLE (bit-banged SPI, software UARTs), LINK_RATE
+   and fallback.
+6. Hardware: link bars, knobs, front panel, base plates, hub.
+7. Show polish: attract mode, status line, BUS DEMO, HDMI bring-up, signage.
+
+## 8. Checks before the show
+- Every existing PC test and both builds (HZI and HZI+) pass.
+- New PC tests: ghost check, LINK_RATE switch and fallback, deadline scaling, NVS saves in hzsim.
+- Boards: GPU stress test PASS at 10 MHz **with the link bar fitted**; each knob turned from end to
+  end without a link reset; BUS DEMO followed end to end at VISIBLE speed; one hour unattended.
+
+## 9. Open questions
+1. Keyboard board: Pico 2 W #2 (recommended) or the Arduino UNO?
+2. Bus knob as its own knob (recommended), or the CPU knob doing both?
+3. Front panel: PC low byte (default) or opcode?

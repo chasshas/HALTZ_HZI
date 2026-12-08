@@ -8,6 +8,7 @@
  *     -k TEXT   type TEXT on the keyboard ("\n" in TEXT is Enter, \033 is Esc), from 0.5 s
  *     -f N      quit after N frames (60 per second)
  *     -o FILE   save the screen as PNG when quitting
+ *     -s FILE   keep the programs' save areas in FILE (SAVE_READ / SAVE_WRITE)
  *
  * It runs the CPU firmware's own VM task (vm_task.c), system calls (vm_sys.c), console
  * (con_term.c), keyboard decoding (io_keys.c) and drawing / sound calls (gpu_cmds.c,
@@ -20,7 +21,9 @@
  * button = the thumbstick (from the screen's centre), right button = the stick click, wheel =
  * the knob. Typed into the terminal (then Enter): the S3's USB console keys (h c n x d).
  *
- * With a program, it starts at once; without, the launcher lists the built-in programs.
+ * With a program, it starts at once; without, the launcher (the firmware's launcher.c) lists
+ * the built-in programs. hzsim is built as HZI+ (docs/hziplus-v1.md): no cartridge slot, and
+ * programs keep their save areas in flash (here: memory, or the -s file).
  * Exit status (headless): 0 when the program ended, 4 when -f stopped it, 1 when the file
  * can't be loaded.
  */
@@ -44,6 +47,8 @@
 #include "haltz/vm.h"
 #include "io.h"
 #include "io_keys.h"
+#include "launcher.h"
+#include "plus_config.h"
 #include "sim.h"
 #include "vm_builtin.h"
 #include "vm_task.h"
@@ -58,20 +63,20 @@
 #define KEY_FRAMES       3 /* -k: frames per press and per release */
 #define MAX_PROGRAMS     10
 
-typedef struct {
-    const char *title;
-    const uint8_t *image;
-    size_t len;
-} program_t;
-
 volatile bool sim_boot_pressed;
 
-static program_t s_progs[MAX_PROGRAMS];
+static launcher_prog_t s_progs[MAX_PROGRAMS];
 static size_t s_nprogs;
-static const char *s_running_title = "";
-/* What the main thread shows while no program is active. */
-static enum { SCR_LAUNCHER, SCR_PROGRAM, SCR_ENDED } s_screen;
 static bool s_headless;
+
+static const char *const k_help[] = {
+    "F12 (hold)   BOOT button: halt",
+    "mouse drag   thumbstick",
+    "right click  stick button",
+    "wheel        knob",
+    "F11          screenshot",
+    "Monitor: C continue, N step, X exit",
+};
 
 static haltz_io_keys_t s_keys;
 static bool s_caps;
@@ -86,62 +91,7 @@ int gpio_get_level(gpio_num_t pin) {
     return pin == PIN_HALT_BUTTON && sim_boot_pressed ? 0 : 1;
 }
 
-/* ---- programs and the launcher ----------------------------------------------------------- */
-
-static void launcher_draw(void) {
-    gpu_init_picture();
-    gpu_text_print(1, 1, HALTZ_COLOR_YELLOW, 0, "HALTZ SIMULATOR");
-    gpu_text_print(1, 3, HALTZ_COLOR_LIGHT_GREY, 0, "Press a number to run a program:");
-    for (size_t i = 0; i < s_nprogs; i++) {
-        char line[41];
-        snprintf(line, sizeof line, "%u  %s", (unsigned)((i + 1) % 10), s_progs[i].title);
-        gpu_text_print(3, (uint8_t)(5 + i), HALTZ_COLOR_WHITE, 0, line);
-    }
-    gpu_text_print(1, 22, HALTZ_COLOR_LIGHT_BLUE, 0, "F12 (hold)   BOOT button: halt");
-    gpu_text_print(1, 23, HALTZ_COLOR_LIGHT_BLUE, 0, "mouse drag   thumbstick");
-    gpu_text_print(1, 24, HALTZ_COLOR_LIGHT_BLUE, 0, "right click  stick button");
-    gpu_text_print(1, 25, HALTZ_COLOR_LIGHT_BLUE, 0, "wheel        knob");
-    gpu_text_print(1, 26, HALTZ_COLOR_LIGHT_BLUE, 0, "F11          screenshot");
-    gpu_text_print(1, 28, HALTZ_COLOR_DARK_GREY, 0, "Monitor: C continue, N step, X exit");
-    gpu_present();
-    io_led(HALTZ_IO_LED_BREATHE, 0, 0, 255, 2000, 0); /* standing by, as at boot */
-    s_screen = SCR_LAUNCHER;
-}
-
-/* The program ended: its last picture stays, with a line at the bottom, until a key. */
-static void ended_draw(void) {
-    gpu_layers(gpu_read_layers() | HALTZ_GPU_LAYER_TEXT);
-    gpu_text_fill(0, HALTZ_GPU_TEXT_ROWS - 1, HALTZ_GPU_TEXT_COLS, 1, ' ', HALTZ_COLOR_BLACK,
-                  HALTZ_COLOR_LIGHT_GREY);
-    gpu_text_print(1, HALTZ_GPU_TEXT_ROWS - 1, HALTZ_COLOR_BLACK, HALTZ_COLOR_LIGHT_GREY,
-                   "Program ended. Press any key.");
-    gpu_text_cursor(0, 0, HALTZ_GPU_CURSOR_OFF);
-    gpu_present();
-    io_led(HALTZ_IO_LED_BREATHE, 0, 0, 255, 2000, 0);
-    s_screen = SCR_ENDED;
-}
-
-static void program_start(size_t i) {
-    if (i >= s_nprogs || vm_active()) {
-        return;
-    }
-    haltz_err_t err = vm_run_image(s_progs[i].image, s_progs[i].len);
-    if (err != HALTZ_OK) {
-        printf("hzsim: can't start %s (error %d)\n", s_progs[i].title, (int)err);
-        return;
-    }
-    io_led(HALTZ_IO_LED_SOLID, 0, 160, 0, 0, 0); /* green: running */
-    s_running_title = s_progs[i].title;
-    s_screen = SCR_PROGRAM;
-}
-
-static void launcher_key(int ch) {
-    if (s_screen == SCR_ENDED) {
-        launcher_draw();
-    } else if (ch >= '0' && ch <= '9') {
-        program_start(ch == '0' ? 9 : (size_t)(ch - '1'));
-    }
-}
+/* ---- programs ---------------------------------------------------------------------------- */
 
 static int load_file(const char *path) {
     FILE *f = fopen(path, "rb");
@@ -163,7 +113,7 @@ static int load_file(const char *path) {
     }
     static char title[HALTZ_CART_TITLE_LEN + 1];
     memcpy(title, h.title, sizeof title);
-    s_progs[s_nprogs] = (program_t){title, buf, n};
+    s_progs[s_nprogs] = (launcher_prog_t){title, "(file)", buf, n};
     return (int)s_nprogs++;
 }
 
@@ -173,8 +123,8 @@ static void key_event(const io_key_event_t *ev, void *ctx) {
     (void)ctx;
     if (vm_active()) {
         vm_key_event(ev); /* the program's keyboard, and the monitor's keys */
-    } else if (ev->down) {
-        launcher_key(ev->ch);
+    } else {
+        launcher_key(ev);
     }
 }
 
@@ -309,7 +259,7 @@ static void stdin_poll(void) {
         if (vm_active()) {
             vm_console_key(buf[i]); /* h c n x d */
         } else {
-            launcher_key(buf[i]);
+            launcher_char(buf[i]);
         }
     }
 }
@@ -434,7 +384,7 @@ static void audio_cb(void *user, Uint8 *stream, int len) {
 
 static void usage(void) {
     fprintf(stderr,
-            "usage: hzsim [-z scale] [-m] [-H] [-k text] [-f frames] [-o shot.png] "
+            "usage: hzsim [-z scale] [-m] [-H] [-k text] [-f frames] [-o shot.png] [-s saves] "
             "[program.hzp]\n");
     exit(1);
 }
@@ -461,6 +411,8 @@ int main(int argc, char **argv) {
             max_frames = atol(argv[++i]);
         } else if (strcmp(a, "-o") == 0 && i + 1 < argc) {
             shot = argv[++i];
+        } else if (strcmp(a, "-s") == 0 && i + 1 < argc) {
+            sim_save_open(argv[++i]);
         } else if (a[0] == '-' || file != NULL) {
             usage();
         } else {
@@ -478,8 +430,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     for (size_t i = 0; i < vm_builtin_count && s_nprogs < MAX_PROGRAMS - 1; i++) {
-        s_progs[s_nprogs++] =
-            (program_t){vm_builtins[i].title, vm_builtins[i].image, vm_builtins[i].len};
+        s_progs[s_nprogs++] = (launcher_prog_t){vm_builtins[i].title, vm_builtins[i].desc,
+                                                vm_builtins[i].image, vm_builtins[i].len};
     }
     int file_prog = -1;
     if (file != NULL && (file_prog = load_file(file)) < 0) {
@@ -528,9 +480,11 @@ int main(int argc, char **argv) {
     pthread_create(&th, NULL, stdin_thread, NULL);
     pthread_detach(th);
 
-    launcher_draw();
+    launcher_init(HALTZ_PLUS ? "HZI+ SIMULATOR" : "HALTZ SIMULATOR", s_progs, s_nprogs, k_help,
+                  sizeof k_help / sizeof k_help[0]);
+    launcher_show();
     if (file_prog >= 0) {
-        program_start((size_t)file_prog);
+        launcher_start((size_t)file_prog);
     }
 
     int16_t stick_x = 0, stick_y = 0;
@@ -603,13 +557,13 @@ int main(int argc, char **argv) {
         typed_keys_tick(keys, frame);
         stdin_poll();
 
-        if (s_screen == SCR_PROGRAM && !vm_active()) { /* the program ended */
+        if (launcher_poll()) { /* the program ended */
             if (s_headless) {
                 uint8_t bl;
                 sim_gpu_frame(s_fb, &bl); /* its last picture, for -o */
                 break;
             }
-            ended_draw();
+            launcher_show_ended();
         }
         if (audio == 0) {
             sim_io_tick();
@@ -638,7 +592,7 @@ int main(int argc, char **argv) {
             vm_state_t st = vm_get_state();
             snprintf(t, sizeof t, "HALTZ sim - %s", !vm_active() ? "launcher" : "");
             if (vm_active()) {
-                snprintf(t, sizeof t, "HALTZ sim - %s %s", s_running_title,
+                snprintf(t, sizeof t, "HALTZ sim - %s %s", launcher_running_title(),
                          st == VM_STOPPED ? "(halted: C N X)" : "");
             }
             if (strcmp(t, title) != 0) {

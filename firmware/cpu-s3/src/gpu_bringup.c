@@ -25,14 +25,13 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "driver/usb_serial_jtag.h"
-#include "driver/usb_serial_jtag_vfs.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
 
+#include "con_keys.h"
 #include "console.h"
 #include "demo_scene.h"
 #include "gpu.h"
@@ -345,7 +344,6 @@ static void stress_end(stress_t *t) {
 
 /* ---- demo -------------------------------------------------------------------------------- */
 
-static int read_key(void);
 
 static void demo_emit(const haltz_gpu_cmd_t *cmd, void *ctx) {
     if (gpu_cmd(cmd) != HALTZ_OK) {
@@ -364,7 +362,7 @@ static void demo_run(void) {
     int64_t start = now_ms(), next_second = start + 1000;
     uint32_t frame = 0, this_second = 0;
     int fps = -1;
-    while (read_key() == EOF) {
+    while (con_read_key() == EOF) {
         demo_scene_step(++frame, fps, demo_emit, &refused);
         fps = -1;
         gpu_present(); /* waits while the previous frame is on its way: that is the pace */
@@ -499,7 +497,7 @@ static void burn_from_pc(int c) {
     int64_t last = esp_timer_get_time();
     burn_rx_result_t r = BURN_RX_MORE;
     while (r == BURN_RX_MORE) {
-        c = read_key();
+        c = con_read_key();
         if (c == EOF) {
             if (esp_timer_get_time() - last > 2000000) {
                 burn_rx_init(&s_burn);
@@ -573,40 +571,9 @@ static void cart_burn_key(void) {
 
 /* ---- main loop --------------------------------------------------------------------------- */
 
-static bool s_usb_keys;
-
-/* Native USB port: install its driver so we can read from it, and let the console's output
- * on that port go through the driver too (two writers on its FIFO would garble it). With no
- * terminal on that port, output to it is dropped after one 50 ms try, nothing stalls. */
-static void keys_init(void) {
-#if CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG || CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
-    usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
-    esp_err_t err = usb_serial_jtag_driver_install(&cfg);
-    if (err == ESP_OK) {
-        usb_serial_jtag_vfs_use_driver();
-        s_usb_keys = true;
-    } else {
-        printf("keys: no USB Serial/JTAG driver (%s): keys only on the UART port\n",
-               esp_err_to_name(err));
-    }
-#endif
-}
-
-static int read_key(void) {
-    int c = getchar(); /* UART0 console: returns EOF at once when no key is waiting */
-    if (c == EOF) {
-        clearerr(stdin);
-        uint8_t b;
-        if (s_usb_keys && usb_serial_jtag_read_bytes(&b, 1, 0) == 1) {
-            c = b;
-        }
-    }
-    return c;
-}
-
 /* gpu_start() and con_start() ran in app_main. */
 void gpu_bringup_run(void) {
-    keys_init();
+    con_keys_init();
     /* The boot log filled the whole screen; from now on it scrolls between the status rows
      * and the key row. Drawn at once: if the link isn't up yet, the shadow keeps it. */
     con_set_window(ROW_LOG, LOG_ROWS);
@@ -627,7 +594,7 @@ void gpu_bringup_run(void) {
     int64_t next_update = 0;
     bool vm_was_active = false;
     for (;;) {
-        int c = read_key();
+        int c = con_read_key();
         if (c != EOF && stress.on) {
             stress_end(&stress);
             continue;

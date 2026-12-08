@@ -26,7 +26,9 @@ typedef struct {
     uint32_t frames;      /* SYS FRAME count */
     uint8_t cart_type;    /* haltz_cart_type_t of the image that started the program */
     uint16_t save_size;   /* bytes in the save area; 0 = none (built-in program, no card) */
-    mifare_card_t card;   /* the card the program came from (save_size > 0) */
+    bool save_flash;      /* the save area is in flash under the title (save_store.h) */
+    mifare_card_t card;   /* the card the program came from (save_size > 0, !save_flash) */
+    char title[17];       /* the program's title (HALTZ_CART_TITLE_LEN + 1) */
 } vm_host_t;
 
 /* The system call handler (haltz_vm_sys_fn); user is the vm_host_t. Runs in the VM task. */

@@ -16,6 +16,7 @@
 #include "gpu.h"
 #include "haltz/cart.h"
 #include "io.h"
+#include "save_store.h"
 #include "vm_host.h"
 
 #define R(i) (vm->r[(i)])
@@ -406,7 +407,7 @@ haltz_vm_sys_result_t vm_sys_call(haltz_vm_t *vm, uint8_t num, void *user) {
         R(0) = fits_u8(R(0)) && key_held((uint8_t)R(0)) ? 1 : 0;
         return HALTZ_VM_SYS_OK;
 
-    /* ---- cartridge save area: the card the program came from (cart_slot.c) ---- */
+    /* ---- save area: the card the program came from (cart_slot.c), or flash (HZI+) ---- */
     case HALTZ_SYS_SAVE_READ:
     case HALTZ_SYS_SAVE_WRITE: {
         uint16_t off = R(0), addr = R(1), n = R(2);
@@ -415,6 +416,13 @@ haltz_vm_sys_result_t vm_sys_call(haltz_vm_t *vm, uint8_t num, void *user) {
         }
         if ((uint32_t)off + n > h->save_size || !haltz_vm_buf_ok(addr, n)) {
             return done(vm, HALTZ_ERR_BAD_VALUE);
+        }
+        if (h->save_flash) { /* HZI+: in flash (save_store.h) */
+            if (num == HALTZ_SYS_SAVE_READ) {
+                return done(vm, save_store_read(h->title, off, &vm->mem[addr], n));
+            }
+            R(0) = (uint16_t)save_store_write(h->title, off, &vm->mem[addr], n);
+            return HALTZ_VM_SYS_YIELD; /* an NVS commit takes milliseconds */
         }
         if (num == HALTZ_SYS_SAVE_READ) {
             return done(vm, cart_slot_save_read(&h->card, off, &vm->mem[addr], n));

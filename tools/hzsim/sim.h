@@ -47,6 +47,10 @@ void sim_io_audio(int16_t *out, int n, int rate);
 /* Without an audio device: move the sequencer forward to now. */
 void sim_io_tick(void);
 
+/* ---- sim_save.c: save areas (save_store.h) ---- */
+/* -s FILE: keep the save areas in FILE (read now, written after every SAVE_WRITE). */
+int sim_save_open(const char *path);
+
 /* ---- BOOT button (hzsim.c) --------------------------------------------------------------- */
 
 extern volatile bool sim_boot_pressed;

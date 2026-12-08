@@ -140,7 +140,8 @@ types the Bluetooth keyboard into its console window. Its I/O keys (on the S3's 
 `e` reset the I/O board, `k` link test.
 
 VM programs (`docs/vm-v1.md` section 11): keys `1` HELLO, `2` SPIN (prints its speed), `3`
-PLAY (stick, keys, sound, LED), `4` CUBE3D (the 3D layer: stick turns and walks, Esc quits).
+PLAY (stick, keys, sound, LED), `4` CUBE3D (the 3D layer: stick turns and walks, Esc quits),
+`5` VISITORS (counts its runs in the save area; needs a card on HZI, flash on HZI+).
 The program gets the screen and the Bluetooth keyboard. The
 BOOT button or Ctrl+Alt+Backspace halts it and shows the monitor; then `c` continue, `n` step,
 `x` end (keyboard or USB console; `h` halts from the USB console too). After changing an
@@ -321,6 +322,20 @@ Assembler tests (need the `hzrun` built above):
 python3 tools/test_hzasm.py
 ```
 
+## HZI+, the exhibition build
+
+`docs/hziplus-v1.md` (design) and `docs/wiring-plus-v1.md` (knobs, LEDs, keyboard module). Built
+so far: the S3's plus build, with the launcher on the screen instead of the bring-up screen, no
+card slot, and programs' saves in NVS:
+
+```bash
+~/.platformio/penv/bin/pio run -d firmware/cpu-s3 -e cpu_plus -t upload -t monitor
+```
+
+On the USB console the digits start programs and `h` `c` `n` `x` `d` drive the monitor; the
+console log is still printed there but not on the screen. The GPU and I/O boards run their
+normal firmware.
+
 ## Simulator (no boards needed)
 
 `hzsim` is the whole computer in a window on the PC: the S3's own VM task, system calls,
@@ -341,9 +356,11 @@ cmake --build build-sim
 ./build-sim/hzsim
 ```
 
-Without a file it shows a launcher with the built-in programs (keys `1`-`3`); with a `.hzp`
-it runs that program at once (`./build-sim/hzsim tools/vm-examples/play.hzp`). When the
-program ends, its last screen stays until a key is pressed.
+Without a file it shows the launcher (the firmware's `launcher.c`, as on HZI+) with the
+built-in programs: up / down and Enter, or the keys `1`-`5`; with a `.hzp` it runs that program
+at once (`./build-sim/hzsim tools/vm-examples/play.hzp`). When the program ends, its last
+screen stays until a key is pressed. hzsim is built as HZI+: no card slot, and programs' save
+areas live in memory, or in a file with `-s saves.bin` (kept between runs).
 
 | PC | HALTZ |
 |---|---|
@@ -359,7 +376,7 @@ The line under the screen shows the LED, the two buzzer voices (Hz), the knob an
 The VM runs at the Mac's speed (much faster than the S3 will) and the panel at 60 Hz, so
 use it to check behaviour, not timing. Options: `-z N` window scale, `-m` no sound, and for
 scripts `-H` (no window, no sound), `-k TEXT` (type keys), `-f N` (quit after N frames),
-`-o shot.png` (save the screen at the end). Tests:
+`-o shot.png` (save the screen at the end), `-s saves.bin` (save areas). Tests:
 
 ```bash
 python3 tools/test_hzsim.py

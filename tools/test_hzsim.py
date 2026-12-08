@@ -74,7 +74,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         images = {}
-        for name in ("hello", "echo", "spin", "play"):
+        for name in ("hello", "echo", "spin", "play", "visitors"):
             out = tmp / f"{name}.hzp"
             subprocess.run([sys.executable, str(ROOT / "tools" / "hzasm.py"),
                             str(EXAMPLES / f"{name}.s"), "-o", str(out)], check=True,
@@ -123,6 +123,30 @@ def main():
         rows = read_png(shot)
         for r in range(24, 30):
             check(text_row_lit(rows, r) > 50, f"monitor row {r}")
+
+        print("Launcher (launcher.c): the list, and a number key starts a program")
+        shot = tmp / "launcher.png"
+        code, out = run(sim, ["-f", "60", "-o", str(shot)], "")
+        check(code == 0, f"exit status {code}, want 0\n{out}")
+        rows = read_png(shot)
+        check(text_row_lit(rows, 1) > 50, "heading on row 1")
+        check(text_row_lit(rows, 3) > 50, "prompt on row 3")
+        check(lit(rows, 8, 40, 312, 48) > 2000, "the chosen program's row drawn inverted")
+        check(text_row_lit(rows, 6) > 50 and text_row_lit(rows, 7) == 0,
+              "description under the title, then a blank row")
+        code, out = run(sim, ["-f", "200", "-k", "1"], "")
+        check(code == 0 and "HELLO ended (EXIT 0)" in out, f"key 1 runs HELLO ({code})\n{out}")
+        code, out = run(sim, ["-f", "200", "-k", "\n"], "")
+        check(code == 0 and "HELLO ended (EXIT 0)" in out, f"Enter runs the chosen one, the first ({code})\n{out}")
+
+        print("VISITORS: the save area lives on between runs (-s file, flash on the board)")
+        saves = tmp / "saves.bin"
+        for n in (1, 2, 3):
+            code, out = run(sim, ["-f", "300", "-s", str(saves), str(images["visitors"])], "")
+            check(code == 0 and "VISITORS ended (EXIT 0)" in out, f"run {n} ({code})\n{out}")
+        data = saves.read_bytes() if saves.exists() else b""
+        check(data[:8] == b"VISITORS" and data[16:18] == (3).to_bytes(2, "little"),
+              f"count 3 in the save file, got {data[:18]!r}")
 
         print("Errors: a file that isn't a program image")
         bad = tmp / "bad.hzp"
