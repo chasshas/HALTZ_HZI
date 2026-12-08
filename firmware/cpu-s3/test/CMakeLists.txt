@@ -36,7 +36,8 @@ add_executable(cpu_io_tests
 add_executable(cpu_cart_tests
     test_cart.c
     ../src/mifare.c
-    ../src/cart_card.c)
+    ../src/cart_card.c
+    ../src/burn_rx.c)
 
 foreach(t cpu_gpu_tests cpu_con_tests cpu_demo_tests cpu_io_tests cpu_cart_tests)
   target_include_directories(${t} PRIVATE ../src)

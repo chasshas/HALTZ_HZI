@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "burn_rx.h"
 #include "cart_card.h"
 #include "mifare.h"
 
@@ -409,6 +410,57 @@ static void test_presence(void) {
     CHECK(cart_present(&g_link, &m) == HALTZ_ERR_BUSY);
 }
 
+static burn_rx_t g_rx;
+
+/* Feed a whole string; returns the last result. */
+static burn_rx_result_t feed(const char *s) {
+    burn_rx_result_t r = BURN_RX_IGNORED;
+    for (; *s; s++) {
+        r = burn_rx_feed(&g_rx, (unsigned char)*s);
+    }
+    return r;
+}
+
+/* "HZB1:" + the image in hex (mixed case) + newline. Returns the length. */
+static int make_line(char *line, size_t len) {
+    int k = sprintf(line, "%s", BURN_RX_MAGIC);
+    for (size_t i = 0; i < len; i++) {
+        k += sprintf(line + k, (i & 1) ? "%02x" : "%02X", g_image[i]);
+    }
+    return k + sprintf(line + k, "\n");
+}
+
+static void test_burn_rx(void) {
+    static char line[8 + 2 * CART_IMAGE_MAX + 4];
+    size_t len = make_image(HALTZ_CART_CODE, "BURNME", 200, 4);
+    int k = make_line(line, len);
+    burn_rx_init(&g_rx);
+    CHECK(burn_rx_feed(&g_rx, 's') == BURN_RX_IGNORED && !burn_rx_active(&g_rx));
+    CHECK(feed(line) == BURN_RX_DONE);
+    CHECK(g_rx.len == len && memcmp(g_rx.image, g_image, len) == 0 && !burn_rx_active(&g_rx));
+    /* Broken lines; each ends as ERROR and the receiver is ready again. */
+    line[20] = line[20] == '0' ? '1' : '0'; /* one byte damaged: the image CRC */
+    CHECK(feed(line) == BURN_RX_ERROR);
+    make_line(line, len);
+    strcpy(line + k - 1, "A\n"); /* an odd number of hex digits */
+    CHECK(feed(line) == BURN_RX_ERROR);
+    CHECK(feed("HZB1:00zz\n") == BURN_RX_ERROR); /* not hex */
+    make_line(line, len);
+    strcpy(line + k - 3, "\n"); /* the last byte missing */
+    CHECK(feed(line) == BURN_RX_ERROR);
+    /* 'H' that isn't a burn line: the next byte ends it. */
+    CHECK(burn_rx_feed(&g_rx, 'H') == BURN_RX_MORE && burn_rx_active(&g_rx));
+    CHECK(burn_rx_feed(&g_rx, 'x') == BURN_RX_ERROR && !burn_rx_active(&g_rx));
+    CHECK(burn_rx_feed(&g_rx, 'u') == BURN_RX_IGNORED);
+    /* A good line again, and it burns onto the simulated card. */
+    make_line(line, len);
+    CHECK(feed(line) == BURN_RX_DONE);
+    card_init(&g_card, k_uid4, 4);
+    CHECK(cart_write_image(&g_link, cart_default_key, g_rx.image, g_rx.len, NULL) == HALTZ_OK);
+    CHECK(cart_read(&g_link, cart_default_key, &g_cart) == HALTZ_OK);
+    CHECK(strcmp(g_cart.header.title, "BURNME") == 0 && g_cart.image_len == len);
+}
+
 static void test_faults(void) {
     /* Lost and damaged answers: the retries get through (or the call fails cleanly; it must
      * never return OK with wrong data). */
@@ -446,6 +498,7 @@ int main(void) {
         {"empty, damaged, other-key and missing cards", test_bad_cards},
         {"save area against a model", test_save_area},
         {"presence: same card, another card, no card", test_presence},
+        {"burn lines from the PC", test_burn_rx},
         {"lost and damaged answers", test_faults},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {

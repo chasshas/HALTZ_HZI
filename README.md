@@ -162,6 +162,15 @@ slot (UID, title, type, CRC) and runs a CODE program, which then gets the card's
 transport key FF FF FF FF FF FF for now. `./build-cpu-test/cpu_cart_tests` checks the MIFARE
 and cartridge code against a simulated card.
 
+Burning your own program onto a card (bring-up screen showing, card in the slot, serial
+monitor closed; images up to 624 body bytes):
+
+```bash
+python3 tools/hzasm.py tools/vm-examples/play.s && python3 tools/hzburn.py tools/vm-examples/play.hzp -p /dev/cu.usbmodem1301
+```
+
+`python3 tools/test_hzburn.py` tests the tool without a board.
+
 **gpu-pico** (Pico SDK 2.3.1, board `pico2_w`, platform `rp2350-arm-s`): open the
 `gpu-pico` folder with the Raspberry Pi Pico extension and press *Compile*, or from a shell:
 

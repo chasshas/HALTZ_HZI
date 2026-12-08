@@ -38,6 +38,7 @@
 #include "gpu.h"
 #include "haltz/msgs.h"
 #include "io_bringup.h"
+#include "burn_rx.h"
 #include "cart_slot.h"
 #include "vm_builtin.h"
 #include "vm_task.h"
@@ -487,6 +488,49 @@ static bool cart_read_and_run(void) {
     return true;
 }
 
+/* A burn line from the PC (tools/hzburn.py): c is its first byte. Reads the rest at full
+ * speed (the main loop takes one key per pass), burns, and answers with one "burn: " line. */
+static burn_rx_t s_burn;
+
+static void burn_from_pc(int c) {
+    if (burn_rx_feed(&s_burn, c) != BURN_RX_MORE) {
+        return;
+    }
+    int64_t last = esp_timer_get_time();
+    burn_rx_result_t r = BURN_RX_MORE;
+    while (r == BURN_RX_MORE) {
+        c = read_key();
+        if (c == EOF) {
+            if (esp_timer_get_time() - last > 2000000) {
+                burn_rx_init(&s_burn);
+                printf("burn: error: the line from the PC stopped\n");
+                return;
+            }
+            vTaskDelay(1);
+            continue;
+        }
+        last = esp_timer_get_time();
+        r = burn_rx_feed(&s_burn, c);
+    }
+    if (r != BURN_RX_DONE) {
+        printf("burn: error: the line from the PC was broken (or not a valid image)\n");
+        return;
+    }
+    haltz_cart_header_t h;
+    haltz_cart_header_unpack(s_burn.image, &h);
+    mifare_card_t card;
+    haltz_err_t err = cart_slot_burn(s_burn.image, s_burn.len, &card);
+    if (err != HALTZ_OK) {
+        printf("burn: error %d: %s\n", (int)err, cart_err_name(err));
+        return;
+    }
+    printf("burn: OK \"%s\", %u bytes, card", h.title, h.length);
+    for (int i = 0; i < card.uid_len; i++) {
+        printf(" %02X", card.uid[i]);
+    }
+    printf("\n");
+}
+
 /* While a program from a card runs: pulling the card halts it (architecture-v1
  * "Cartridges"), like the BOOT button. Two misses in a row, 250 ms apart, so one lost answer
  * doesn't stop a game. The monitor decides what's next. */
@@ -605,6 +649,10 @@ void gpu_bringup_run(void) {
             }
             io_bringup_poll(false); /* keys and the stick go to the program */
             vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+        if (c == 'H') { /* "HZB1:...": a burn line from the PC */
+            burn_from_pc(c);
             continue;
         }
         if (c >= '1' && c <= '9' && (size_t)(c - '1') < vm_builtin_count) {
