@@ -5,7 +5,8 @@
  *     -z N      window scale (1-6, default 3); the window can also be resized
  *     -m        no sound
  *     -H        headless: no window, no sound (for scripts and tests)
- *     -k TEXT   type TEXT on the keyboard ("\n" in TEXT is Enter, \033 is Esc), from 0.5 s
+ *     -k TEXT   type TEXT on the keyboard ("\n" in TEXT is Enter, \033 is Esc, \016 the HZI+
+ *               MENU key, \017 its HALT key), from 0.5 s
  *     -f N      quit after N frames (60 per second)
  *     -o FILE   save the screen as PNG when quitting
  *     -s FILE   keep the programs' save areas in FILE (SAVE_READ / SAVE_WRITE)
@@ -125,6 +126,9 @@ static int load_file(const char *path) {
 
 static void key_event(const io_key_event_t *ev, void *ctx) {
     (void)ctx;
+    if (launcher_menu_key(ev)) {
+        return; /* MENU (the PC's Menu / Application key): back to the list */
+    }
     if (vm_active()) {
         vm_key_event(ev); /* the program's keyboard, and the monitor's keys */
     } else {
@@ -189,6 +193,10 @@ static bool usage_for(char c, uint8_t *usage, bool *shift) {
         *usage = HALTZ_KEY_TAB;
     } else if (c == ' ') {
         *usage = HALTZ_KEY_SPACE;
+    } else if (c == 0x0E) {
+        *usage = HALTZ_KEY_MENU; /* HZI+ MENU key */
+    } else if (c == 0x0F) {
+        *usage = HALTZ_KEY_PAUSE; /* HZI+ HALT key */
     } else if (c != 0 && strchr(digit_shift, c) != NULL) {
         int d = (int)(strchr(digit_shift, c) - digit_shift);
         *usage = d == 0 ? HALTZ_KEY_0 : (uint8_t)(HALTZ_KEY_1 + d - 1);

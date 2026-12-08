@@ -10,6 +10,7 @@
 #include "haltz/gpu_msgs.h"
 #include "haltz/io.h"
 #include "haltz/io_msgs.h"
+#include "haltz/kbd.h"
 #include "haltz/msgs.h"
 #include "haltz/packet.h"
 #include "haltz/proto.h"
@@ -84,7 +85,7 @@ static void test_crc8_vector(void) {
 }
 
 static void test_msg_tables(void) {
-    CHECK(HALTZ_MSG_COUNT == 47);
+    CHECK(HALTZ_MSG_COUNT == 49);
     CHECK(HALTZ_MSG_HELLO == 0x01 && HALTZ_MSG_ACK == 0x02 && HALTZ_MSG_NAK == 0x03);
     CHECK(HALTZ_MSG_HELLO_LEN == 7 && HALTZ_MSG_ACK_LEN == 1 && HALTZ_MSG_NAK_LEN == 2);
     CHECK(HALTZ_MSG_HELLO_MIN_LEN == 7 && HALTZ_MSG_HELLO_MAX_LEN == 7);
@@ -106,10 +107,13 @@ static void test_gpu_msg_table(void) {
     for (int i = 0; i < HALTZ_MSG_COUNT; i++) {
         int is_gpu = strncmp(haltz_msg_names[i], "GPU_", 4) == 0;
         int is_io = strncmp(haltz_msg_names[i], "IO_", 3) == 0;
+        int is_kb = strncmp(haltz_msg_names[i], "KB_", 3) == 0;
         if (is_gpu) {
             CHECK(haltz_msg_ids[i] >= 0x10 && haltz_msg_ids[i] <= 0x3F);
         } else if (is_io) {
             CHECK(haltz_msg_ids[i] >= 0x40 && haltz_msg_ids[i] <= 0x6F);
+        } else if (is_kb) {
+            CHECK(haltz_msg_ids[i] >= 0x70 && haltz_msg_ids[i] <= 0x7F);
         } else {
             CHECK(haltz_msg_ids[i] >= 0x01 && haltz_msg_ids[i] <= 0x0F);
         }
@@ -1608,6 +1612,32 @@ static void test_knob_curve(void) {
     CHECK(haltz_speed_interval_ms(100000000) == 1 && haltz_speed_interval_ms(0) == 0xFFFF);
 }
 
+static void test_kbd_msgs(void) {
+    CHECK(HALTZ_MSG_KB_KEYS == 0x70 && HALTZ_MSG_KB_STATUS == 0x7F);
+    CHECK(HALTZ_MSG_KB_KEYS_MIN_LEN == HALTZ_MSG_IO_KEYS_MIN_LEN);
+    CHECK(HALTZ_MSG_KB_KEYS_MAX_LEN == HALTZ_MSG_IO_KEYS_MAX_LEN);
+    CHECK(HALTZ_MSG_KB_STATUS_LEN == 11 && HALTZ_BOARD_KBD == 4);
+    haltz_kb_status_t a = {.uptime_ms = 0x01020304u, .scans_per_s = 166, .ghosts = 0xBEEF,
+                           .crc_errors = 7, .flags = HALTZ_KBD_STATUS_IO_SEEN},
+                      b = {0};
+    uint8_t p[HALTZ_MSG_KB_STATUS_LEN];
+    CHECK(haltz_kb_status_pack(&a, p, sizeof p) == HALTZ_OK);
+    CHECK(p[0] == 0x04 && p[3] == 0x01 && p[4] == 166 && p[6] == 0xEF && p[10] == 0x01);
+    CHECK(haltz_kb_status_unpack(&b, p, sizeof p) == HALTZ_OK);
+    CHECK(b.uptime_ms == a.uptime_ms && b.scans_per_s == 166 && b.ghosts == 0xBEEF &&
+          b.crc_errors == 7 && b.flags == HALTZ_KBD_STATUS_IO_SEEN);
+    CHECK(haltz_kb_status_unpack(&b, p, 10) == HALTZ_ERR_BAD_LEN);
+    CHECK(haltz_kb_status_pack(&a, p, 10) == HALTZ_ERR_NO_SPACE);
+    CHECK(haltz_kb_status_pack(NULL, p, sizeof p) == HALTZ_ERR_ARG);
+    /* KB_KEYS: the IO_KEYS payload and functions. */
+    haltz_io_keys_t k = {.modifiers = HALTZ_IO_MOD_LSHIFT, .count = 2, .usages = {0x04, 0x48}}, k2;
+    uint8_t kp[HALTZ_MSG_KB_KEYS_LEN];
+    size_t n = 0;
+    CHECK(haltz_io_keys_pack(&k, kp, sizeof kp, &n) == HALTZ_OK && n == 3);
+    CHECK(haltz_msg_check(HALTZ_MSG_KB_KEYS, n) == HALTZ_OK);
+    CHECK(haltz_io_keys_unpack(&k2, kp, n) == HALTZ_OK && k2.count == 2 && k2.usages[1] == 0x48);
+}
+
 int main(void) {
     struct {
         const char *name;
@@ -1620,6 +1650,7 @@ int main(void) {
         {"ACK/NAK pack/unpack round trip", test_ack_nak_roundtrip},
         {"SPEED message (protocol v5)", test_speed_msg},
         {"knob curve", test_knob_curve},
+        {"keyboard link messages (HZI+)", test_kbd_msgs},
         {"encode then decode", test_encode_then_decode},
         {"decoder resync after garbage", test_resync_after_garbage},
         {"bad CRC rejected", test_bad_crc_rejected},

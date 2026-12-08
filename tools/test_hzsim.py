@@ -163,6 +163,15 @@ def main():
         out = p.stdout + p.stderr
         check(p.returncode == 4 and "pc 000F" in out, f"five STEPs reach pc 000F\n{out}")
 
+        print("HZI+ keys: HALT (Pause) halts, MENU ends the program and shows the list")
+        code, out = run(sim, ["-f", "200", "-k", "3\x0f"], "")
+        check("PLAY started" in out and "HALTED by keyboard" in out, f"HALT key\n{out}")
+        shot = tmp / "menu.png"
+        code, out = run(sim, ["-f", "200", "-k", "3\x0e", "-o", str(shot)], "")
+        check(code == 0 and "PLAY ended" in out, f"MENU ends PLAY ({code})\n{out}")
+        rows = read_png(shot)
+        check(text_row_lit(rows, 1) > 50 and text_row_lit(rows, 3) > 50, "the list is back")
+
         print("Errors: a file that isn't a program image")
         bad = tmp / "bad.hzp"
         bad.write_bytes(b"HZ" + bytes(40))

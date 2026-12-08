@@ -32,6 +32,7 @@
 #include "io_fx.h"
 #include "io_input.h"
 #include "io_speed.h"
+#include "kb_link.h"
 
 #if __has_include("haltz_git_hash.h")
 #include "haltz_git_hash.h"
@@ -63,6 +64,7 @@ static int64_t s_last_good_rx_ms = -1;
 
 /* Keyboard state per Bluetooth slot, and the merged state that IO_KEYS carries. */
 static haltz_io_keys_t s_slot_keys[HALTZ_IO_MAX_DEVICES];
+static haltz_io_keys_t s_kb_keys; /* HZI+: the matrix keyboard (kb_link.c) */
 static haltz_io_keys_t s_keys;
 static uint8_t s_dev_kind[HALTZ_IO_MAX_DEVICES];
 static uint8_t s_dev_battery[HALTZ_IO_MAX_DEVICES];
@@ -177,6 +179,9 @@ static void build_status(haltz_io_status_t *st) {
             st->flags |= HALTZ_IO_STATUS_KEYBOARD;
         }
     }
+    if (kb_link_up()) {
+        st->flags |= HALTZ_IO_STATUS_KEYBOARD; /* the HZI+ matrix keyboard */
+    }
     if (haltz_bt_scanning()) {
         st->flags |= HALTZ_IO_STATUS_SCANNING;
     }
@@ -237,13 +242,15 @@ static bool keys_equal(const haltz_io_keys_t *a, const haltz_io_keys_t *b) {
            memcmp(a->usages, b->usages, a->count) == 0;
 }
 
-/* All slots ORed together, at most HALTZ_IO_KEYS_MAX keys, in the order they come. */
+/* All slots (and the HZI+ matrix keyboard first) ORed together, at most HALTZ_IO_KEYS_MAX
+ * keys, in the order they come. */
 static void merge_keys(haltz_io_keys_t *out) {
     memset(out, 0, sizeof(*out));
-    for (int s = 0; s < HALTZ_IO_MAX_DEVICES; s++) {
-        out->modifiers |= s_slot_keys[s].modifiers;
-        for (int i = 0; i < s_slot_keys[s].count && out->count < HALTZ_IO_KEYS_MAX; i++) {
-            uint8_t u = s_slot_keys[s].usages[i];
+    for (int s = -1; s < HALTZ_IO_MAX_DEVICES; s++) {
+        const haltz_io_keys_t *src = s < 0 ? &s_kb_keys : &s_slot_keys[s];
+        out->modifiers |= src->modifiers;
+        for (int i = 0; i < src->count && out->count < HALTZ_IO_KEYS_MAX; i++) {
+            uint8_t u = src->usages[i];
             bool dup = false;
             for (int j = 0; j < out->count; j++) {
                 dup |= out->usages[j] == u;
@@ -284,6 +291,22 @@ static void update_keys(void) {
         s_keys = merged;
         send_keys(true);
     }
+}
+
+/* HZI+: a new state from the matrix keyboard. */
+static void drain_kb(void) {
+    haltz_io_keys_t k;
+    if (!kb_link_take_keys(&k)) {
+        return;
+    }
+    haltz_io_keys_t clean = {.modifiers = k.modifiers};
+    for (int i = 0; i < k.count && clean.count < HALTZ_IO_KEYS_MAX; i++) {
+        if (k.usages[i] >= HALTZ_IO_USAGE_FIRST && k.usages[i] <= HALTZ_IO_USAGE_LAST) {
+            clean.usages[clean.count++] = k.usages[i];
+        }
+    }
+    s_kb_keys = clean;
+    update_keys();
 }
 
 static void drain_bluetooth(void) {
@@ -455,6 +478,7 @@ static void link_task(void *arg) {
             flushed = true;
         }
         drain_bluetooth();
+        drain_kb();
         if (now >= next_speed) {
             next_speed = now + SPEED_KNOB_EVERY_MS;
             speed_poll();
@@ -518,6 +542,7 @@ esp_err_t io_start(void) {
     }
     gpio_pullup_en(PIN_CPU_UART_RX); /* open RX idles high instead of picking up noise */
     haltz_decoder_init(&s_dec);
+    kb_link_start(); /* HZI+ only; the original build does nothing here */
 
     if (xTaskCreatePinnedToCore(link_task, "io_link", TASK_STACK, NULL, TASK_PRIO, NULL,
                                 TASK_CORE) != pdPASS) {

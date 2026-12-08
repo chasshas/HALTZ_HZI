@@ -33,6 +33,7 @@ static size_t s_nhelp;
 static size_t s_sel;
 static launcher_screen_t s_screen = LAUNCHER_LIST;
 static const char *s_running = "";
+static bool s_menu_back; /* MENU ended the program: the list, not the "ended" line */
 
 void launcher_init(const char *heading, const launcher_prog_t *progs, size_t n,
                    const char *const *help, size_t nhelp) {
@@ -171,8 +172,29 @@ void launcher_char(int ch) {
     }
 }
 
+bool launcher_menu_key(const io_key_event_t *ev) {
+    if (ev == NULL || ev->usage != HALTZ_KEY_MENU) {
+        return false;
+    }
+    if (!ev->down) {
+        return true;
+    }
+    if (vm_active()) {
+        s_menu_back = true;
+        vm_end(); /* the VM task ends it; launcher_poll() sees it and shows the list */
+    } else if (s_screen != LAUNCHER_LIST) {
+        launcher_show();
+    }
+    return true;
+}
+
 bool launcher_poll(void) {
     if (s_screen == LAUNCHER_PROGRAM && !vm_active()) {
+        if (s_menu_back) {
+            s_menu_back = false;
+            launcher_show();
+            return false;
+        }
         s_screen = LAUNCHER_ENDED; /* launcher_show_ended() draws the line */
         return true;
     }

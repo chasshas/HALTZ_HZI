@@ -26,7 +26,8 @@ static launcher_prog_t s_progs[LAUNCHER_MAX_PROGS];
 
 static const char *const k_help[] = {
     "Up / Down and Enter, or a number",
-    "HALT (BOOT button): stop and look inside",
+    "HALT key or BOOT: stop, look inside",
+    "MENU key: back to this list",
     "Monitor: C continue, N step, X exit",
 };
 
@@ -35,6 +36,9 @@ static void io_events(void) {
     while (io_get_event(&ev, 0)) {
         switch (ev.type) {
         case IO_EV_KEY:
+            if (launcher_menu_key(&ev.u.key)) {
+                break; /* MENU: back to the list */
+            }
             if (vm_active()) {
                 vm_key_event(&ev.u.key); /* the program's keyboard, and the monitor's keys */
             } else {

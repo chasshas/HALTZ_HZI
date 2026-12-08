@@ -1,8 +1,10 @@
 # HZI+ v1: the exhibition build of HALTZ (proposal)
 
-Status: draft, rev 2, 2026-12-09. Built (PC tests and hzsim pass, not yet run on the boards):
-section 2 (no cartridges) and the module knobs of section 5 with protocol v5's SPEED. The rest is a
-proposal.
+Status: draft, rev 3, 2026-12-09. Built (PC tests and hzsim pass, not yet run on the boards):
+section 2 (no cartridges), section 4 (the keyboard module and its link) and the module knobs of
+section 5 with protocol v5's SPEED. The rest is a proposal.
+Rev 3: keyboard firmware `firmware/kbd-pico`, the I/O board's keyboard link (`kb_link.c`), HALT =
+HID Pause, MENU = HID Application; the Fn layer as built.
 Rev 2: the keyboard board is Pico 2 W #2. The GPU knob caps the frame rate (it doesn't slow single
 commands: the GPU answers status requests in its command stream, so slowing commands would stall
 them). SPEED carries a step time (interval_ms), and the S3 adds it to its deadlines. Pins and circuits: wiring-plus-v1.md.
@@ -91,15 +93,20 @@ micro:bit don't have enough easy pins.)
   to the other pads' row pins; each pad keeps its own 4 columns. 16 pins, 48 keys.
 - Scanning: one column at a time is driven LOW, the others are released (input); rows are inputs
   with pull-ups. A pressed key pulls its row LOW while its column is driven.
+- Scanning as built (`firmware/kbd-pico/src/main.c`): the driven column stays LOW for a whole
+  column step and the rows are read at its end, so the column LED stays lit for the step. After C11
+  the loose keys are read and the whole scan goes to `kbd_scan()` (`kbd_keys.c`): a change counts
+  after it reads the same in 2 whole scans (debounce).
 - **Ghosting**: no pad has diodes, so three keys on the corners of a rectangle make the fourth
   corner look pressed. Two answers:
   1. The keys that are held together with others (Shift, Ctrl, Fn, Space, HALT, MENU) are loose
      tact switches, each on its own GPIO, outside the matrix. Then "modifiers + any two matrix
      keys" can never ghost.
-  2. The firmware rejects a scan where three matrix keys form a rectangle corner (the standard
-     check) and keeps the previous state for those keys.
-- HALT is a red key of its own. It replaces Ctrl+Alt+Backspace (that combo still works on a
-  Bluetooth keyboard in builds that have one).
+  2. The firmware drops a scan where two rows close two or more of the same columns (a rectangle:
+     some keys may be phantoms) and keeps the last good state. KB_STATUS counts them.
+- HALT is a red key of its own: it sends HID **Pause** (0x48), which the S3 treats like
+  Ctrl+Alt+Backspace (that combo still works on a Bluetooth keyboard). MENU sends HID
+  **Application** (0x65): the launcher ends the program and shows the list (`launcher_menu_key()`).
 
 ### Layout (48 matrix keys + 6 loose keys)
 - Membrane pad (printed 1 2 3 A / 4 5 6 B / 7 8 9 C / * 0 # D): digits where they are printed;
@@ -107,21 +114,32 @@ micro:bit don't have enough easy pins.)
 - Tact pad 1 and 2 (32 keys): the 26 letters, then Backspace, Tab, `.`, `,`, `-`, `/`. Labels are
   stickers.
 - Loose keys: Shift, Ctrl, Fn, Space, MENU, HALT.
-- Fn layer: digits give `! @ # $ % ^ & * ( )`, letters give the other punctuation (`; ' [ ] = \`
-  and so on, final table in the firmware), arrows give Home / End / PgUp / PgDn.
-- Shift, Ctrl and Fn are also **sticky**: tap once and the next key gets them. Easier for
-  visitors, who press one key at a time.
+- Shift + digits give `! @ # $ % ^ & * ( )` (the S3 decodes Shift as on any keyboard).
+- Fn layer (built, `kbd_keys.c`): digits = F1..F10, arrows = PgUp / PgDn / Home / End, `*` = `` ` ``,
+  `#` = `=`; A `;`, B `'`, C `[`, D `]`, E `\`, F `=`, G `` ` ``; Backspace = Delete, Tab = Insert.
+  The tables are in one place in `kbd_keys.c`: if a pad turns out wired another way, change them
+  there.
+- Shift, Ctrl and Fn are also **sticky**: tap once and the next key gets them (a second tap takes
+  it back; held with a key they work as usual). Easier for visitors, who press one key at a time.
+- At most 10 keys go out at once (IO_KEYS); HALT first, so it always gets through.
 
 ### Keyboard link (keyboard -> I/O board)
 - UART at 115200 8N1, same frame format as every link (`SYNC 0xA5 | TYPE | LEN | PAYLOAD | CRC8`),
-  keyboard TX -> ESP32 UART1 RX. A second wire back (ESP32 TX -> keyboard RX) carries LINK_RATE
-  and HELLO answers; the I/O board can reset the keyboard (ESP32 GPIO -> Pico RUN, open-drain).
+  keyboard TX -> ESP32 UART1 RX. A second wire back (ESP32 TX -> keyboard RX) carries the I/O
+  board's HELLO (and LINK_RATE later); the I/O board resets the keyboard (ESP32 GPIO27 -> Pico
+  RUN, open-drain). Constants and KB_STATUS: `shared/haltz_proto/include/haltz/kbd.h`.
+- Built: keyboard side `firmware/kbd-pico` (Pico SDK, `haltz_kbd.uf2`; console on its USB port:
+  `s` stats, `k` key state); I/O side `firmware/io-esp32/main/kb_link.c` (plus build only):
+  HELLO every 100 ms until the keyboard answers, reset after 1.5 s of silence, keyboard missing
+  after 3 tries (retried every 10 s). Its keys are merged ahead of the Bluetooth slots, and IO_STATUS
+  says "keyboard" while the link is up.
 - Messages (new range 0x70-0x7F for the keyboard link, appended to `msg_ids.def`; 0x40-0x6F is the I/O link's):
   - `KB_KEYS` (0x70): exactly the IO_KEYS payload (modifier byte + up to 10 HID usages). Sent on
     every change and every 250 ms. The I/O board merges it with the Bluetooth keyboard (if that
     build has one) and sends the usual IO_KEYS to the S3.
   - `KB_STATUS` (0x7F): uptime, scan rate, ghost rejects, CRC errors. Every 250 ms.
-  - HELLO / ACK / NAK / LINK_RATE / SPEED as on the other links (board id `HALTZ_BOARD_KBD`, new).
+  - HELLO and SPEED as on the other links (board id `HALTZ_BOARD_KBD` = 4); SPEED's interval_ms
+    is one column step. LINK_RATE with the bus knob (step 5).
 - The S3 sees keys exactly as before: `io_keys.c` and VM programs don't change.
 
 ## 5. Speed knobs and visible links
@@ -223,7 +241,7 @@ Each step is tested on the PC first (hzsim, PC tests), then on the boards.
 3. Module throttles and protocol v5 (SPEED, scaled deadlines), CPU knob, front panel, STEP.
    **Done 2026-12-09.**
 4. Keyboard module: firmware (scanner and ghost check tested on the PC), keyboard link, I/O board
-   merge.
+   merge. **Done 2026-12-09** (PC test `kbd_keys_tests`; hzsim: `-k` with `\016` MENU, `\017` HALT).
 5. Bus knob: SLOW (hardware clock steps), then VISIBLE (bit-banged SPI, software UARTs), LINK_RATE
    and fallback.
 6. Hardware: link bars, knobs, front panel, base plates, hub.

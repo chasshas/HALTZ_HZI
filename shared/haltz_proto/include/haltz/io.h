@@ -57,9 +57,22 @@ enum {
     HALTZ_KEY_BACKSPACE = 0x2A,
     HALTZ_KEY_TAB = 0x2B,
     HALTZ_KEY_SPACE = 0x2C,
+    HALTZ_KEY_MINUS = 0x2D,
+    HALTZ_KEY_EQUAL = 0x2E,
+    HALTZ_KEY_LEFT_BRACKET = 0x2F,
+    HALTZ_KEY_RIGHT_BRACKET = 0x30,
+    HALTZ_KEY_BACKSLASH = 0x31,
+    HALTZ_KEY_SEMICOLON = 0x33,
+    HALTZ_KEY_QUOTE = 0x34,
+    HALTZ_KEY_GRAVE = 0x35,
+    HALTZ_KEY_COMMA = 0x36,
+    HALTZ_KEY_PERIOD = 0x37,
+    HALTZ_KEY_SLASH = 0x38,
     HALTZ_KEY_CAPS_LOCK = 0x39,
     HALTZ_KEY_F1 = 0x3A,
+    HALTZ_KEY_F10 = 0x43,
     HALTZ_KEY_F12 = 0x45,
+    HALTZ_KEY_PAUSE = 0x48, /* HALT: halts the running program (HZI+ HALT key) */
     HALTZ_KEY_INSERT = 0x49,
     HALTZ_KEY_HOME = 0x4A,
     HALTZ_KEY_PAGE_UP = 0x4B,
@@ -70,6 +83,7 @@ enum {
     HALTZ_KEY_LEFT = 0x50,
     HALTZ_KEY_DOWN = 0x51,
     HALTZ_KEY_UP = 0x52,
+    HALTZ_KEY_MENU = 0x65, /* "Application": HZI+ MENU key, back to the launcher */
 };
 
 /* IO_STICK buttons */

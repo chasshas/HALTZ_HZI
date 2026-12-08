@@ -26,6 +26,7 @@ shared/haltz_proto/    C11 shared library (frames, CRC-8, messages, the HALTZ VM
 firmware/cpu-s3/       PlatformIO, ESP-IDF, C
 firmware/io-esp32/     PlatformIO, ESP-IDF + Arduino + Bluepad32, C++ (from the Bluepad32 template)
 firmware/gpu-pico/     Pico SDK 2.x, C
+firmware/kbd-pico/     Pico SDK 2.x, C: the HZI+ matrix keyboard (Pico 2 W #2)
 tools/                 host-side Python tools (GPU table generator, VM assembler hzasm, examples)
 docs/                  pointer to the design docs
 ```
@@ -348,8 +349,28 @@ cmake --build firmware/gpu-pico/build-plus
 ~/.platformio-haltz-io/penv/bin/pio run -d firmware/io-esp32 -e esp32dev_plus -t upload
 ```
 
+The keyboard module (Pico 2 W #2, `docs/hziplus-v1.md` section 4) has its own firmware. It
+replaces the debug probe firmware on that board:
+
+```bash
+cmake -S firmware/kbd-pico -B firmware/kbd-pico/build -G Ninja
+```
+
+```bash
+cmake --build firmware/kbd-pico/build
+```
+
+Flash `firmware/kbd-pico/build/haltz_kbd.uf2` like the GPU's (BOOTSEL, or picotool). Its USB
+console: `s` scan and link statistics, `k` the key state. PC tests of its key logic:
+
+```bash
+cmake -S firmware/kbd-pico/test -B build-kbd-test && cmake --build build-kbd-test && ./build-kbd-test/kbd_keys_tests
+```
+
 The GPU's plus firmware is `firmware/gpu-pico/build-plus/haltz_gpu.uf2` (flash it as in the
-gpu-pico section). On the S3's USB console the digits start programs and `h` `c` `n` `x` `d`
+gpu-pico section). The I/O board's plus build also runs the keyboard link (UART1, GPIO13 / GPIO4,
+reset on GPIO27). Keyboard: HALT halts the program (like Ctrl+Alt+Backspace), MENU goes back to
+the launcher. On the S3's USB console the digits start programs and `h` `c` `n` `x` `d`
 drive the monitor; the console log is still printed there but not on the screen. Knob changes are
 printed on the consoles (`gpu: GPU knob ...`, `io: I/O knob ...`).
 
@@ -402,6 +423,9 @@ python3 tools/test_hzsim.py
 ```
 
 ## Flashing the debug probe (Pico 2 W #2)
+
+On HZI+ Pico #2 is the keyboard instead (`firmware/kbd-pico`, see the HZI+ section); flash this
+only while you need the probe.
 
 1. Download the Pico 2 build of debugprobe (`debugprobe_on_pico2.uf2`) from the
    [Raspberry Pi debugprobe releases](https://github.com/raspberrypi/debugprobe/releases).
