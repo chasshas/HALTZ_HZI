@@ -310,6 +310,9 @@ static void handle_frame(const haltz_frame_t *f) {
         return; /* not used towards the GPU */
     }
     haltz_err_t err = haltz_gpu_cmd_unpack(&g_cmd, f->type, f->payload, f->len);
+    if (err == HALTZ_OK) {
+        err = gpu_state_check(&g_state, &g_cmd); /* 3D: pool full, mesh not defined, ... */
+    }
     if (err != HALTZ_OK) {
         send_nak(f->type, err);
         return;
