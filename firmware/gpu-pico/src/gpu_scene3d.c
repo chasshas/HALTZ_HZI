@@ -152,7 +152,7 @@ void gpu_scene_3d_init(gpu_state_t *s) {
     g_cmd.u.layers.mask = HALTZ_GPU_LAYER_BITMAP | HALTZ_GPU_LAYER_3D | HALTZ_GPU_LAYER_TEXT;
     apply(s);
     text(s, 1, 1, "HALTZ GPU 3D DEMO");
-    text(s, 1, 28, "16 cubes, 4 balls, floor: 1152 triangles");
+    text(s, 1, 28, "16 cubes, 4 balls, floor: 1152 tris");
 }
 
 void gpu_scene_3d_step(gpu_state_t *s, uint32_t frame) {
