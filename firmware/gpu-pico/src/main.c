@@ -176,6 +176,8 @@ static bool g_cpu_seen;
 static bool g_tft_ready;
 
 static bool g_demo;
+static void (*g_demo_step)(gpu_state_t *s, uint32_t frame) = gpu_scene_demo_step;
+static uint32_t g_demo_ms = DEMO_FRAME_MS;
 static uint32_t g_demo_frame;
 static absolute_time_t g_demo_next;
 static uint32_t g_demo_drawn;    /* demo frames on the panel */
@@ -430,9 +432,9 @@ static void process_link(void) {
 /* ---- console (USB and UART0) ------------------------------------------------------------- */
 
 #if HALTZ_GPU_HDMI
-#define KEYS_HELP "keys: d = demo, s = stats, v = version, m = TFT mirror on/off\n"
+#define KEYS_HELP "keys: d = demo, 3 = 3D demo, s = stats, v = version, m = TFT mirror on/off\n"
 #else
-#define KEYS_HELP "keys: d = demo, s = stats, v = version\n"
+#define KEYS_HELP "keys: d = demo, 3 = 3D demo, s = stats, v = version\n"
 #endif
 
 static void print_banner(void) {
@@ -474,6 +476,12 @@ static void print_stats(void) {
     if (g_blink_us) {
         printf("draw: cursor cell alone %lu us\n", (unsigned long)g_blink_us);
     }
+    if (g_state.layers & HALTZ_GPU_LAYER_3D) {
+        uint16_t tris, drops;
+        gpu_3d_stats(&tris, &drops);
+        printf("3d: %u triangles drawn in the last frame, %u dropped over the limit so far\n",
+               (unsigned)tris, (unsigned)drops);
+    }
     if (g_demo) {
         uint32_t ms = now_ms() - g_demo_start_ms;
         uint32_t fps10 = ms ? g_demo_drawn * 10000u / ms : 0;
@@ -505,13 +513,22 @@ static void console(void) {
         stop_demo("key");
         return;
     }
-    if (c == 'd') {
+    if (c == 'd' || c == '3') {
         if (g_cpu_seen) {
             printf("demo: not while the CPU drives the screen (reset the GPU first)\n");
             return;
         }
-        printf("demo: running; s = stats, any other key stops it\n");
-        gpu_scene_demo_init(&g_state);
+        printf("demo: %s running; s = stats, any other key stops it\n",
+               c == '3' ? "3D" : "layers");
+        if (c == '3') {
+            gpu_scene_3d_init(&g_state);
+            g_demo_step = gpu_scene_3d_step;
+            g_demo_ms = 16; /* as fast as the screen allows: the stats show the real rate */
+        } else {
+            gpu_scene_demo_init(&g_state);
+            g_demo_step = gpu_scene_demo_step;
+            g_demo_ms = DEMO_FRAME_MS;
+        }
         g_demo = true;
         g_demo_frame = 0;
         g_demo_drawn = 0;
@@ -559,8 +576,8 @@ int main(void) {
             process_link();
         }
         if (!g_job_busy && g_demo && time_reached(g_demo_next)) {
-            g_demo_next = make_timeout_time_ms(DEMO_FRAME_MS);
-            gpu_scene_demo_step(&g_state, ++g_demo_frame);
+            g_demo_next = make_timeout_time_ms(g_demo_ms);
+            g_demo_step(&g_state, ++g_demo_frame);
             submit_job(JOB_REFRESH, false);
         }
         if (!g_job_busy && !g_demo && gpu_state_is_dirty(&g_state) && !g_cpu_seen) {

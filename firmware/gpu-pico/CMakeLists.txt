@@ -75,6 +75,7 @@ add_executable(haltz_gpu
     src/gpu_render.c
     src/gpu_3d.c
     src/gpu_scenes.c
+    src/gpu_scene3d.c
     ${HALTZ_GPU_HDMI_SRCS})
 target_compile_options(haltz_gpu PRIVATE -Wall -Wextra)
 target_compile_definitions(haltz_gpu PRIVATE
