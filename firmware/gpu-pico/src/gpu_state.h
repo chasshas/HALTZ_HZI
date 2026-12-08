@@ -104,6 +104,19 @@ void gpu_state_init(gpu_state_t *s);
  */
 bool gpu_state_apply(gpu_state_t *s, const haltz_gpu_cmd_t *cmd);
 
+/*
+ * The rules a command breaks only against the current state (docs/gpu-hdmi-3d-v1.md
+ * section 6), for a command haltz_gpu_cmd_unpack accepted:
+ *   GPU_3D_MESH   NO_SPACE: a new mesh doesn't fit in the pools, or a mesh defined again
+ *                 doesn't fit in its room
+ *   GPU_3D_VERTS  BAD_VALUE: the mesh is not defined, or first + n > its vertex count
+ *   GPU_3D_TRIS   BAD_VALUE: the same with its triangle count, or a corner >= its vertex count
+ * HALTZ_OK for everything else. The GPU answers an error with a NAK and skips the command.
+ * gpu_state_apply() ignores such a command too (no change, no gen, nothing dirty), so a
+ * shadow copy that applies every command stays the same as the GPU's.
+ */
+haltz_err_t gpu_state_check(const gpu_state_t *s, const haltz_gpu_cmd_t *cmd);
+
 /* Mark a pixel rectangle dirty (clipped to the screen; w or h <= 0 does nothing). */
 void gpu_state_mark(gpu_state_t *s, int x, int y, int w, int h);
 void gpu_state_mark_all(gpu_state_t *s);

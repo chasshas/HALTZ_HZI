@@ -134,10 +134,52 @@ bool gpu_state_cursor_blinks(const gpu_state_t *s) {
     return (s->cursor_style & HALTZ_GPU_CURSOR_BLINK) && gpu_state_cursor_rect(s, &r);
 }
 
+/* ---- 3D layer: defaults ----------------------------------------------------------------- */
+
+/* gen values come from one counter for every gpu_state_t in the process, so a renderer that
+ * caches under (state pointer, gen) never sees the same key for different contents, even
+ * when a state is re-initialised at the same address. 0 is never used. */
+static uint32_t g_3d_gen;
+
+static void g3d_new_gen(gpu_state_t *s) {
+    if (++g_3d_gen == 0) {
+        g_3d_gen = 1;
+    }
+    s->g3d.gen = g_3d_gen;
+}
+
+/* GPU_3D_RESET: no meshes (pools empty and zeroed), objects hidden, default materials,
+ * viewport = whole screen, default camera and light. */
+static void g3d_defaults(gpu_state_t *s) {
+    gpu_3d_state_t *g = &s->g3d;
+    memset(g, 0, sizeof(*g));
+    g->viewport = (haltz_gpu_3d_viewport_t){0, 0, W, H};
+    g->camera.fov = HALTZ_GPU_3D_DEF_FOV;
+    g->camera.near = HALTZ_GPU_3D_DEF_NEAR;
+    g->camera.far = HALTZ_GPU_3D_DEF_FAR;
+    g->light.yaw = HALTZ_GPU_3D_DEF_LIGHT_YAW;
+    g->light.pitch = HALTZ_GPU_3D_DEF_LIGHT_PITCH;
+    g->light.ambient = HALTZ_GPU_3D_DEF_AMBIENT;
+    g->light.diffuse = HALTZ_GPU_3D_DEF_DIFFUSE;
+    for (int i = 0; i < HALTZ_GPU_3D_MATERIALS; i++) {
+        haltz_gpu_3d_material_t *m = &g->materials[i];
+        m->id = (uint8_t)i;
+        m->kind_flags = HALTZ_GPU_3D_KIND_FLAT;
+        m->colour = HALTZ_GPU_3D_DEF_COLOUR;
+        m->shades = HALTZ_GPU_3D_DEF_SHADES;
+    }
+    for (int i = 0; i < HALTZ_GPU_3D_OBJECTS; i++) {
+        g->objects[i].id = (uint8_t)i; /* flags 0: hidden */
+        g->objects[i].scale = HALTZ_GPU_3D_SCALE_ONE;
+    }
+    g3d_new_gen(s);
+}
+
 /* ---- init -------------------------------------------------------------------------------- */
 
 void gpu_state_init(gpu_state_t *s) {
     memset(s, 0, sizeof(*s)); /* tiles, patterns, sprites (hidden), bitmap, scroll: 0 */
+    g3d_defaults(s);
     memcpy(s->palette, haltz_gpu_default_palette, sizeof(s->palette));
     memcpy(s->font, haltz_gpu_default_font, sizeof(s->font));
     s->layers = HALTZ_GPU_LAYERS_DEFAULT;
@@ -353,6 +395,155 @@ static void bmp_copy(gpu_state_t *s, const haltz_gpu_bmp_copy_t *m) {
     gpu_state_mark(s, m->dx + c0, m->dy + r0, c1 - c0, r1 - r0);
 }
 
+/* ---- 3D layer: commands ----------------------------------------------------------------- */
+
+/* A 3D change shows only inside the viewport, and only while the layer is on (turning the
+ * layer on or off marks the whole screen). */
+static void g3d_mark(gpu_state_t *s) {
+    if (s->layers & HALTZ_GPU_LAYER_3D) {
+        const haltz_gpu_3d_viewport_t *v = &s->g3d.viewport;
+        gpu_state_mark(s, v->x, v->y, v->w, v->h);
+    }
+}
+
+static bool mesh_fits_room(const gpu_3d_mesh_t *me, const haltz_gpu_3d_mesh_t *m) {
+    return m->verts <= me->vert_room && m->tris <= me->tri_room;
+}
+
+static haltz_err_t check_mesh(const gpu_3d_state_t *g, const haltz_gpu_3d_mesh_t *m) {
+    const gpu_3d_mesh_t *me = &g->meshes[m->id];
+    if (me->verts != 0) { /* defined again: only in its own room */
+        return mesh_fits_room(me, m) ? HALTZ_OK : HALTZ_ERR_NO_SPACE;
+    }
+    return ((uint32_t)g->verts_used + m->verts <= HALTZ_GPU_3D_POOL_VERTS &&
+            (uint32_t)g->tris_used + m->tris <= HALTZ_GPU_3D_POOL_TRIS)
+               ? HALTZ_OK
+               : HALTZ_ERR_NO_SPACE;
+}
+
+static haltz_err_t check_verts(const gpu_3d_state_t *g, const haltz_gpu_3d_verts_t *m) {
+    const gpu_3d_mesh_t *me = &g->meshes[m->mesh];
+    return (me->verts != 0 && (uint32_t)m->first + m->count <= me->verts) ? HALTZ_OK
+                                                                          : HALTZ_ERR_BAD_VALUE;
+}
+
+static haltz_err_t check_tris(const gpu_3d_state_t *g, const haltz_gpu_3d_tris_t *m) {
+    const gpu_3d_mesh_t *me = &g->meshes[m->mesh];
+    if (me->verts == 0 || (uint32_t)m->first + m->count > me->tris) {
+        return HALTZ_ERR_BAD_VALUE;
+    }
+    for (int i = 0; i < m->count; i++) {
+        const haltz_gpu_3d_triangle_t *t = &m->t[i];
+        if (t->a >= me->verts || t->b >= me->verts || t->c >= me->verts) {
+            return HALTZ_ERR_BAD_VALUE;
+        }
+    }
+    return HALTZ_OK;
+}
+
+haltz_err_t gpu_state_check(const gpu_state_t *s, const haltz_gpu_cmd_t *cmd) {
+    switch (cmd->type) {
+    case HALTZ_MSG_GPU_3D_MESH:
+        return check_mesh(&s->g3d, &cmd->u.g3d_mesh);
+    case HALTZ_MSG_GPU_3D_VERTS:
+        return check_verts(&s->g3d, &cmd->u.g3d_verts);
+    case HALTZ_MSG_GPU_3D_TRIS:
+        return check_tris(&s->g3d, &cmd->u.g3d_tris);
+    default:
+        return HALTZ_OK;
+    }
+}
+
+/* GPU_3D_MESH (already checked): reuse the mesh's room if it has one, else take the next
+ * entries of both pools. The contents start as all 0. */
+static void g3d_mesh(gpu_3d_state_t *g, const haltz_gpu_3d_mesh_t *m) {
+    gpu_3d_mesh_t *me = &g->meshes[m->id];
+    if (me->verts == 0) {
+        me->vert0 = g->verts_used;
+        me->tri0 = g->tris_used;
+        me->vert_room = m->verts;
+        me->tri_room = m->tris;
+        g->verts_used = (uint16_t)(g->verts_used + m->verts);
+        g->tris_used = (uint16_t)(g->tris_used + m->tris);
+    }
+    me->verts = m->verts;
+    me->tris = m->tris;
+    me->extent = 0;
+    memset(&g->vert_pool[me->vert0], 0, me->vert_room * sizeof(g->vert_pool[0]));
+    memset(&g->tri_pool[me->tri0], 0, me->tri_room * sizeof(g->tri_pool[0]));
+}
+
+static uint16_t absi16(int16_t v) {
+    return (uint16_t)(v < 0 ? -(int32_t)v : v); /* 32768 for -32768 */
+}
+
+static void g3d_verts(gpu_3d_state_t *g, const haltz_gpu_3d_verts_t *m) {
+    gpu_3d_mesh_t *me = &g->meshes[m->mesh];
+    for (int i = 0; i < m->count; i++) {
+        const haltz_gpu_3d_vertex_t *v = &m->v[i];
+        g->vert_pool[me->vert0 + m->first + i] = *v;
+        uint16_t e = absi16(v->x);
+        if (absi16(v->y) > e) {
+            e = absi16(v->y);
+        }
+        if (absi16(v->z) > e) {
+            e = absi16(v->z);
+        }
+        if (e > me->extent) {
+            me->extent = e;
+        }
+    }
+}
+
+static void g3d_tris(gpu_3d_state_t *g, const haltz_gpu_3d_tris_t *m) {
+    const gpu_3d_mesh_t *me = &g->meshes[m->mesh];
+    memcpy(&g->tri_pool[me->tri0 + m->first], m->t, m->count * sizeof(m->t[0]));
+}
+
+/* Every 3D command: check against the state, change it, new gen, mark the viewport. */
+static void g3d_apply(gpu_state_t *s, const haltz_gpu_cmd_t *cmd) {
+    gpu_3d_state_t *g = &s->g3d;
+    if (gpu_state_check(s, cmd) != HALTZ_OK) {
+        return; /* NAKed by the GPU; a shadow copy ignores it the same way */
+    }
+    switch (cmd->type) {
+    case HALTZ_MSG_GPU_3D_RESET: /* the new viewport is the whole screen: covers the old */
+        g3d_defaults(s);
+        break;
+    case HALTZ_MSG_GPU_3D_VIEWPORT:
+        g3d_mark(s); /* the old one */
+        g->viewport = cmd->u.g3d_viewport;
+        break;
+    case HALTZ_MSG_GPU_3D_CAMERA:
+        g->camera = cmd->u.g3d_camera;
+        break;
+    case HALTZ_MSG_GPU_3D_LIGHT:
+        g->light = cmd->u.g3d_light;
+        break;
+    case HALTZ_MSG_GPU_3D_MATERIAL:
+        g->materials[cmd->u.g3d_material.id] = cmd->u.g3d_material;
+        break;
+    case HALTZ_MSG_GPU_3D_MESH:
+        g3d_mesh(g, &cmd->u.g3d_mesh);
+        break;
+    case HALTZ_MSG_GPU_3D_VERTS:
+        g3d_verts(g, &cmd->u.g3d_verts);
+        break;
+    case HALTZ_MSG_GPU_3D_TRIS:
+        g3d_tris(g, &cmd->u.g3d_tris);
+        break;
+    case HALTZ_MSG_GPU_3D_OBJECT:
+        g->objects[cmd->u.g3d_object.id] = cmd->u.g3d_object;
+        break;
+    default:
+        return;
+    }
+    if (cmd->type != HALTZ_MSG_GPU_3D_RESET) { /* g3d_defaults took a new gen already */
+        g3d_new_gen(s);
+    }
+    g3d_mark(s);
+}
+
 /* ---- dispatch ---------------------------------------------------------------------------- */
 
 bool gpu_state_apply(gpu_state_t *s, const haltz_gpu_cmd_t *cmd) {
@@ -427,6 +618,17 @@ bool gpu_state_apply(gpu_state_t *s, const haltz_gpu_cmd_t *cmd) {
         return true;
     case HALTZ_MSG_GPU_BMP_COPY:
         bmp_copy(s, &cmd->u.bmp_copy);
+        return true;
+    case HALTZ_MSG_GPU_3D_RESET:
+    case HALTZ_MSG_GPU_3D_VIEWPORT:
+    case HALTZ_MSG_GPU_3D_CAMERA:
+    case HALTZ_MSG_GPU_3D_LIGHT:
+    case HALTZ_MSG_GPU_3D_MATERIAL:
+    case HALTZ_MSG_GPU_3D_MESH:
+    case HALTZ_MSG_GPU_3D_VERTS:
+    case HALTZ_MSG_GPU_3D_TRIS:
+    case HALTZ_MSG_GPU_3D_OBJECT:
+        g3d_apply(s, cmd);
         return true;
     default: /* PRESENT, STATUS_REQ, BACKLIGHT: not picture state */
         return false;

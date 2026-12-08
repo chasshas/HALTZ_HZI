@@ -18,6 +18,10 @@ _Static_assert(HALTZ_MSG_GPU_TILE_PUT_MAX_LEN == 2 + 2 * HALTZ_GPU_TILE_PUT_MAX,
 _Static_assert(HALTZ_MSG_GPU_TILE_PUT_MIN_LEN == 2 + 2, "tile_put");
 _Static_assert(HALTZ_MSG_GPU_BMP_PIXELS_MAX_LEN == 4 + HALTZ_GPU_BMP_PIXELS_MAX, "bmp_pixels");
 _Static_assert(HALTZ_MSG_GPU_BMP_PIXELS_MIN_LEN == 4 + 1, "bmp_pixels");
+_Static_assert(HALTZ_MSG_GPU_3D_VERTS_MAX_LEN == 3 + 9 * HALTZ_GPU_3D_VERTS_MAX, "3d_verts");
+_Static_assert(HALTZ_MSG_GPU_3D_VERTS_MIN_LEN == 3 + 9, "3d_verts");
+_Static_assert(HALTZ_MSG_GPU_3D_TRIS_MAX_LEN == 3 + 13 * HALTZ_GPU_3D_TRIS_MAX, "3d_tris");
+_Static_assert(HALTZ_MSG_GPU_3D_TRIS_MIN_LEN == 3 + 13, "3d_tris");
 
 /* ---- helpers ----------------------------------------------------------------------------- */
 
@@ -47,6 +51,16 @@ static haltz_err_t unpack_args(const void *msg, const uint8_t *buf, uint8_t type
 /* first .. first + count - 1 must be a valid table index (table has 256 entries). */
 static int range_ok(uint8_t first, uint8_t count, uint8_t max_count) {
     return count >= 1 && count <= max_count && (unsigned)first + count <= 256u;
+}
+
+/* i8 on the wire, two's complement (portable, no implementation-defined cast). */
+static void put_i8(uint8_t *buf, size_t *pos, int8_t v) {
+    put_u8(buf, pos, (uint8_t)v);
+}
+
+static int8_t get_i8(const uint8_t *buf, size_t *pos) {
+    uint8_t u = get_u8(buf, pos);
+    return (u & 0x80u) ? (int8_t)(-(int)(0x100u - u)) : (int8_t)u;
 }
 
 /* ---- value checks (shared by pack and unpack) -------------------------------------------- */
@@ -104,6 +118,93 @@ static haltz_err_t check_sprite_set(const haltz_gpu_sprite_set_t *m) {
 static haltz_err_t check_bmp_pixels(const haltz_gpu_bmp_pixels_t *m) {
     return (m->count >= 1 && m->count <= HALTZ_GPU_BMP_PIXELS_MAX) ? HALTZ_OK
                                                                     : HALTZ_ERR_BAD_VALUE;
+}
+
+
+/* 3D layer: the rules of docs/gpu-hdmi-3d-v1.md section 6 that need no GPU state. Whether a
+ * mesh is defined, big enough, or fits in the pools is checked by the GPU (gpu_state_check). */
+
+static haltz_err_t check_3d_viewport(const haltz_gpu_3d_viewport_t *m) {
+    return (m->w >= HALTZ_GPU_3D_VIEWPORT_MIN && m->h >= HALTZ_GPU_3D_VIEWPORT_MIN &&
+            (uint32_t)m->x + m->w <= HALTZ_GPU_SCREEN_W &&
+            (uint32_t)m->y + m->h <= HALTZ_GPU_SCREEN_H)
+               ? HALTZ_OK
+               : HALTZ_ERR_BAD_VALUE;
+}
+
+static haltz_err_t check_3d_camera(const haltz_gpu_3d_camera_t *m) {
+    return (m->fov >= HALTZ_GPU_3D_FOV_MIN && m->fov <= HALTZ_GPU_3D_FOV_MAX && m->near >= 1 &&
+            m->near < m->far)
+               ? HALTZ_OK
+               : HALTZ_ERR_BAD_VALUE;
+}
+
+static haltz_err_t check_3d_material(const haltz_gpu_3d_material_t *m) {
+    uint8_t kind = m->kind_flags & HALTZ_GPU_3D_KIND_MASK;
+    if (m->id >= HALTZ_GPU_3D_MATERIALS || (m->kind_flags & HALTZ_GPU_3D_MAT_RESERVED) ||
+        kind > HALTZ_GPU_3D_KIND_TEXTURE) {
+        return HALTZ_ERR_BAD_VALUE;
+    }
+    if (kind == HALTZ_GPU_3D_KIND_TEXTURE) {
+        /* colour = palette bank; tex_size 0/1/2 = 1/2/4 patterns square, numbered row by row
+         * from `pattern`, so the last one is pattern + side * side - 1. */
+        if (m->tex_size > HALTZ_GPU_3D_TEX_MAX) {
+            return HALTZ_ERR_BAD_VALUE;
+        }
+        unsigned side = 1u << m->tex_size;
+        return ((m->colour & 0xF0u) == 0 && m->shades == 0 &&
+                (unsigned)m->pattern + side * side <= HALTZ_GPU_PATTERNS)
+                   ? HALTZ_OK
+                   : HALTZ_ERR_BAD_VALUE;
+    }
+    /* FLAT, SMOOTH: a ramp of shades entries from colour */
+    return (m->shades >= 1 && m->shades <= HALTZ_GPU_3D_SHADES_MAX &&
+            (unsigned)m->colour + m->shades <= HALTZ_GPU_PALETTE_SIZE && m->pattern == 0 &&
+            m->tex_size == 0)
+               ? HALTZ_OK
+               : HALTZ_ERR_BAD_VALUE;
+}
+
+static haltz_err_t check_3d_mesh(const haltz_gpu_3d_mesh_t *m) {
+    return (m->id < HALTZ_GPU_3D_MESHES && m->verts >= 1 &&
+            m->verts <= HALTZ_GPU_3D_POOL_VERTS && m->tris >= 1 &&
+            m->tris <= HALTZ_GPU_3D_POOL_TRIS)
+               ? HALTZ_OK
+               : HALTZ_ERR_BAD_VALUE;
+}
+
+/* first .. first + count - 1 can be entries of some mesh (no mesh is bigger than its pool). */
+static int entries_ok(uint16_t first, uint8_t count, uint8_t max_count, uint32_t pool) {
+    return count >= 1 && count <= max_count && (uint32_t)first + count <= pool;
+}
+
+static haltz_err_t check_3d_verts(const haltz_gpu_3d_verts_t *m) {
+    return (m->mesh < HALTZ_GPU_3D_MESHES &&
+            entries_ok(m->first, m->count, HALTZ_GPU_3D_VERTS_MAX, HALTZ_GPU_3D_POOL_VERTS))
+               ? HALTZ_OK
+               : HALTZ_ERR_BAD_VALUE;
+}
+
+static haltz_err_t check_3d_tris(const haltz_gpu_3d_tris_t *m) {
+    if (m->mesh >= HALTZ_GPU_3D_MESHES ||
+        !entries_ok(m->first, m->count, HALTZ_GPU_3D_TRIS_MAX, HALTZ_GPU_3D_POOL_TRIS)) {
+        return HALTZ_ERR_BAD_VALUE;
+    }
+    for (int i = 0; i < m->count; i++) {
+        const haltz_gpu_3d_triangle_t *t = &m->t[i];
+        if (t->a >= HALTZ_GPU_3D_POOL_VERTS || t->b >= HALTZ_GPU_3D_POOL_VERTS ||
+            t->c >= HALTZ_GPU_3D_POOL_VERTS || t->material >= HALTZ_GPU_3D_MATERIALS) {
+            return HALTZ_ERR_BAD_VALUE;
+        }
+    }
+    return HALTZ_OK;
+}
+
+static haltz_err_t check_3d_object(const haltz_gpu_3d_object_t *m) {
+    return (m->id < HALTZ_GPU_3D_OBJECTS && m->mesh < HALTZ_GPU_3D_MESHES &&
+            (m->flags & ~HALTZ_GPU_3D_OBJ_VISIBLE) == 0)
+               ? HALTZ_OK
+               : HALTZ_ERR_BAD_VALUE;
 }
 
 /* ---- control ----------------------------------------------------------------------------- */
@@ -703,6 +804,338 @@ haltz_err_t haltz_gpu_bmp_copy_unpack(haltz_gpu_bmp_copy_t *msg, const uint8_t *
     return HALTZ_OK;
 }
 
+/* ---- 3D layer ---------------------------------------------------------------------------- */
+
+haltz_err_t haltz_gpu_3d_viewport_pack(const haltz_gpu_3d_viewport_t *msg, uint8_t *buf,
+                                       size_t cap, size_t *out_len) {
+    haltz_err_t err = pack_args(msg, buf);
+    if (err == HALTZ_OK) {
+        err = check_3d_viewport(msg);
+    }
+    if (err == HALTZ_OK) {
+        err = pack_space(cap, HALTZ_MSG_GPU_3D_VIEWPORT_LEN);
+    }
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    size_t pos = 0;
+    put_u16le(buf, &pos, msg->x);
+    put_u16le(buf, &pos, msg->y);
+    put_u16le(buf, &pos, msg->w);
+    put_u16le(buf, &pos, msg->h);
+    return pack_done(out_len, pos);
+}
+
+haltz_err_t haltz_gpu_3d_viewport_unpack(haltz_gpu_3d_viewport_t *msg, const uint8_t *buf,
+                                         size_t len) {
+    haltz_err_t err = unpack_args(msg, buf, HALTZ_MSG_GPU_3D_VIEWPORT, len);
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    size_t pos = 0;
+    msg->x = get_u16le(buf, &pos);
+    msg->y = get_u16le(buf, &pos);
+    msg->w = get_u16le(buf, &pos);
+    msg->h = get_u16le(buf, &pos);
+    return check_3d_viewport(msg);
+}
+
+haltz_err_t haltz_gpu_3d_camera_pack(const haltz_gpu_3d_camera_t *msg, uint8_t *buf, size_t cap,
+                                     size_t *out_len) {
+    haltz_err_t err = pack_args(msg, buf);
+    if (err == HALTZ_OK) {
+        err = check_3d_camera(msg);
+    }
+    if (err == HALTZ_OK) {
+        err = pack_space(cap, HALTZ_MSG_GPU_3D_CAMERA_LEN);
+    }
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    size_t pos = 0;
+    put_i16le(buf, &pos, msg->x);
+    put_i16le(buf, &pos, msg->y);
+    put_i16le(buf, &pos, msg->z);
+    put_u16le(buf, &pos, msg->yaw);
+    put_u16le(buf, &pos, msg->pitch);
+    put_u16le(buf, &pos, msg->roll);
+    put_u8(buf, &pos, msg->fov);
+    put_u16le(buf, &pos, msg->near);
+    put_u16le(buf, &pos, msg->far);
+    return pack_done(out_len, pos);
+}
+
+haltz_err_t haltz_gpu_3d_camera_unpack(haltz_gpu_3d_camera_t *msg, const uint8_t *buf,
+                                       size_t len) {
+    haltz_err_t err = unpack_args(msg, buf, HALTZ_MSG_GPU_3D_CAMERA, len);
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    size_t pos = 0;
+    msg->x = get_i16le(buf, &pos);
+    msg->y = get_i16le(buf, &pos);
+    msg->z = get_i16le(buf, &pos);
+    msg->yaw = get_u16le(buf, &pos);
+    msg->pitch = get_u16le(buf, &pos);
+    msg->roll = get_u16le(buf, &pos);
+    msg->fov = get_u8(buf, &pos);
+    msg->near = get_u16le(buf, &pos);
+    msg->far = get_u16le(buf, &pos);
+    return check_3d_camera(msg);
+}
+
+haltz_err_t haltz_gpu_3d_light_pack(const haltz_gpu_3d_light_t *msg, uint8_t *buf, size_t cap,
+                                    size_t *out_len) {
+    haltz_err_t err = pack_args(msg, buf);
+    if (err == HALTZ_OK) {
+        err = pack_space(cap, HALTZ_MSG_GPU_3D_LIGHT_LEN);
+    }
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    size_t pos = 0;
+    put_u16le(buf, &pos, msg->yaw);
+    put_u16le(buf, &pos, msg->pitch);
+    put_u8(buf, &pos, msg->ambient);
+    put_u8(buf, &pos, msg->diffuse);
+    return pack_done(out_len, pos);
+}
+
+haltz_err_t haltz_gpu_3d_light_unpack(haltz_gpu_3d_light_t *msg, const uint8_t *buf,
+                                      size_t len) {
+    haltz_err_t err = unpack_args(msg, buf, HALTZ_MSG_GPU_3D_LIGHT, len);
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    size_t pos = 0;
+    msg->yaw = get_u16le(buf, &pos);
+    msg->pitch = get_u16le(buf, &pos);
+    msg->ambient = get_u8(buf, &pos);
+    msg->diffuse = get_u8(buf, &pos);
+    return HALTZ_OK;
+}
+
+haltz_err_t haltz_gpu_3d_material_pack(const haltz_gpu_3d_material_t *msg, uint8_t *buf,
+                                       size_t cap, size_t *out_len) {
+    haltz_err_t err = pack_args(msg, buf);
+    if (err == HALTZ_OK) {
+        err = check_3d_material(msg);
+    }
+    if (err == HALTZ_OK) {
+        err = pack_space(cap, HALTZ_MSG_GPU_3D_MATERIAL_LEN);
+    }
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    size_t pos = 0;
+    put_u8(buf, &pos, msg->id);
+    put_u8(buf, &pos, msg->kind_flags);
+    put_u8(buf, &pos, msg->colour);
+    put_u8(buf, &pos, msg->shades);
+    put_u8(buf, &pos, msg->pattern);
+    put_u8(buf, &pos, msg->tex_size);
+    return pack_done(out_len, pos);
+}
+
+haltz_err_t haltz_gpu_3d_material_unpack(haltz_gpu_3d_material_t *msg, const uint8_t *buf,
+                                         size_t len) {
+    haltz_err_t err = unpack_args(msg, buf, HALTZ_MSG_GPU_3D_MATERIAL, len);
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    size_t pos = 0;
+    msg->id = get_u8(buf, &pos);
+    msg->kind_flags = get_u8(buf, &pos);
+    msg->colour = get_u8(buf, &pos);
+    msg->shades = get_u8(buf, &pos);
+    msg->pattern = get_u8(buf, &pos);
+    msg->tex_size = get_u8(buf, &pos);
+    return check_3d_material(msg);
+}
+
+haltz_err_t haltz_gpu_3d_mesh_pack(const haltz_gpu_3d_mesh_t *msg, uint8_t *buf, size_t cap,
+                                   size_t *out_len) {
+    haltz_err_t err = pack_args(msg, buf);
+    if (err == HALTZ_OK) {
+        err = check_3d_mesh(msg);
+    }
+    if (err == HALTZ_OK) {
+        err = pack_space(cap, HALTZ_MSG_GPU_3D_MESH_LEN);
+    }
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    size_t pos = 0;
+    put_u8(buf, &pos, msg->id);
+    put_u16le(buf, &pos, msg->verts);
+    put_u16le(buf, &pos, msg->tris);
+    return pack_done(out_len, pos);
+}
+
+haltz_err_t haltz_gpu_3d_mesh_unpack(haltz_gpu_3d_mesh_t *msg, const uint8_t *buf, size_t len) {
+    haltz_err_t err = unpack_args(msg, buf, HALTZ_MSG_GPU_3D_MESH, len);
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    size_t pos = 0;
+    msg->id = get_u8(buf, &pos);
+    msg->verts = get_u16le(buf, &pos);
+    msg->tris = get_u16le(buf, &pos);
+    return check_3d_mesh(msg);
+}
+
+#define VERT_BYTES 9 /* x, y, z i16, nx, ny, nz i8 */
+#define TRI_BYTES  13 /* a, b, c u16, material u8, 6 x uv u8 */
+
+haltz_err_t haltz_gpu_3d_verts_pack(const haltz_gpu_3d_verts_t *msg, uint8_t *buf, size_t cap,
+                                    size_t *out_len) {
+    haltz_err_t err = pack_args(msg, buf);
+    if (err == HALTZ_OK) {
+        err = check_3d_verts(msg);
+    }
+    if (err == HALTZ_OK) {
+        err = pack_space(cap, 3u + (size_t)VERT_BYTES * msg->count);
+    }
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    size_t pos = 0;
+    put_u8(buf, &pos, msg->mesh);
+    put_u16le(buf, &pos, msg->first);
+    for (int i = 0; i < msg->count; i++) {
+        const haltz_gpu_3d_vertex_t *v = &msg->v[i];
+        put_i16le(buf, &pos, v->x);
+        put_i16le(buf, &pos, v->y);
+        put_i16le(buf, &pos, v->z);
+        put_i8(buf, &pos, v->nx);
+        put_i8(buf, &pos, v->ny);
+        put_i8(buf, &pos, v->nz);
+    }
+    return pack_done(out_len, pos);
+}
+
+haltz_err_t haltz_gpu_3d_verts_unpack(haltz_gpu_3d_verts_t *msg, const uint8_t *buf,
+                                      size_t len) {
+    haltz_err_t err = unpack_args(msg, buf, HALTZ_MSG_GPU_3D_VERTS, len);
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    if ((len - 3) % VERT_BYTES != 0) {
+        return HALTZ_ERR_BAD_LEN;
+    }
+    size_t pos = 0;
+    msg->mesh = get_u8(buf, &pos);
+    msg->first = get_u16le(buf, &pos);
+    msg->count = (uint8_t)((len - 3) / VERT_BYTES);
+    for (int i = 0; i < msg->count; i++) {
+        haltz_gpu_3d_vertex_t *v = &msg->v[i];
+        v->x = get_i16le(buf, &pos);
+        v->y = get_i16le(buf, &pos);
+        v->z = get_i16le(buf, &pos);
+        v->nx = get_i8(buf, &pos);
+        v->ny = get_i8(buf, &pos);
+        v->nz = get_i8(buf, &pos);
+    }
+    return check_3d_verts(msg);
+}
+
+haltz_err_t haltz_gpu_3d_tris_pack(const haltz_gpu_3d_tris_t *msg, uint8_t *buf, size_t cap,
+                                   size_t *out_len) {
+    haltz_err_t err = pack_args(msg, buf);
+    if (err == HALTZ_OK) {
+        err = check_3d_tris(msg);
+    }
+    if (err == HALTZ_OK) {
+        err = pack_space(cap, 3u + (size_t)TRI_BYTES * msg->count);
+    }
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    size_t pos = 0;
+    put_u8(buf, &pos, msg->mesh);
+    put_u16le(buf, &pos, msg->first);
+    for (int i = 0; i < msg->count; i++) {
+        const haltz_gpu_3d_triangle_t *t = &msg->t[i];
+        put_u16le(buf, &pos, t->a);
+        put_u16le(buf, &pos, t->b);
+        put_u16le(buf, &pos, t->c);
+        put_u8(buf, &pos, t->material);
+        memcpy(&buf[pos], t->uv, sizeof(t->uv));
+        pos += sizeof(t->uv);
+    }
+    return pack_done(out_len, pos);
+}
+
+haltz_err_t haltz_gpu_3d_tris_unpack(haltz_gpu_3d_tris_t *msg, const uint8_t *buf, size_t len) {
+    haltz_err_t err = unpack_args(msg, buf, HALTZ_MSG_GPU_3D_TRIS, len);
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    if ((len - 3) % TRI_BYTES != 0) {
+        return HALTZ_ERR_BAD_LEN;
+    }
+    size_t pos = 0;
+    msg->mesh = get_u8(buf, &pos);
+    msg->first = get_u16le(buf, &pos);
+    msg->count = (uint8_t)((len - 3) / TRI_BYTES);
+    for (int i = 0; i < msg->count; i++) {
+        haltz_gpu_3d_triangle_t *t = &msg->t[i];
+        t->a = get_u16le(buf, &pos);
+        t->b = get_u16le(buf, &pos);
+        t->c = get_u16le(buf, &pos);
+        t->material = get_u8(buf, &pos);
+        memcpy(t->uv, &buf[pos], sizeof(t->uv));
+        pos += sizeof(t->uv);
+    }
+    return check_3d_tris(msg);
+}
+
+haltz_err_t haltz_gpu_3d_object_pack(const haltz_gpu_3d_object_t *msg, uint8_t *buf, size_t cap,
+                                     size_t *out_len) {
+    haltz_err_t err = pack_args(msg, buf);
+    if (err == HALTZ_OK) {
+        err = check_3d_object(msg);
+    }
+    if (err == HALTZ_OK) {
+        err = pack_space(cap, HALTZ_MSG_GPU_3D_OBJECT_LEN);
+    }
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    size_t pos = 0;
+    put_u8(buf, &pos, msg->id);
+    put_u8(buf, &pos, msg->mesh);
+    put_u8(buf, &pos, msg->flags);
+    put_i16le(buf, &pos, msg->x);
+    put_i16le(buf, &pos, msg->y);
+    put_i16le(buf, &pos, msg->z);
+    put_u16le(buf, &pos, msg->yaw);
+    put_u16le(buf, &pos, msg->pitch);
+    put_u16le(buf, &pos, msg->roll);
+    put_u16le(buf, &pos, msg->scale);
+    return pack_done(out_len, pos);
+}
+
+haltz_err_t haltz_gpu_3d_object_unpack(haltz_gpu_3d_object_t *msg, const uint8_t *buf,
+                                       size_t len) {
+    haltz_err_t err = unpack_args(msg, buf, HALTZ_MSG_GPU_3D_OBJECT, len);
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    size_t pos = 0;
+    msg->id = get_u8(buf, &pos);
+    msg->mesh = get_u8(buf, &pos);
+    msg->flags = get_u8(buf, &pos);
+    msg->x = get_i16le(buf, &pos);
+    msg->y = get_i16le(buf, &pos);
+    msg->z = get_i16le(buf, &pos);
+    msg->yaw = get_u16le(buf, &pos);
+    msg->pitch = get_u16le(buf, &pos);
+    msg->roll = get_u16le(buf, &pos);
+    msg->scale = get_u16le(buf, &pos);
+    return check_3d_object(msg);
+}
+
 /* ---- GPU -> S3 --------------------------------------------------------------------------- */
 
 haltz_err_t haltz_gpu_status_pack(const haltz_gpu_status_t *msg, uint8_t *buf, size_t cap,
@@ -760,6 +1193,7 @@ haltz_err_t haltz_gpu_cmd_unpack(haltz_gpu_cmd_t *cmd, uint8_t type, const uint8
     switch (type) {
     case HALTZ_MSG_GPU_INIT:
     case HALTZ_MSG_GPU_STATUS_REQ:
+    case HALTZ_MSG_GPU_3D_RESET:
         return unpack_args(cmd, buf, type, len);
     case HALTZ_MSG_GPU_PRESENT:
         return haltz_gpu_present_unpack(&cmd->u.present, buf, len);
@@ -797,6 +1231,22 @@ haltz_err_t haltz_gpu_cmd_unpack(haltz_gpu_cmd_t *cmd, uint8_t type, const uint8
         return haltz_gpu_bmp_line_unpack(&cmd->u.bmp_line, buf, len);
     case HALTZ_MSG_GPU_BMP_COPY:
         return haltz_gpu_bmp_copy_unpack(&cmd->u.bmp_copy, buf, len);
+    case HALTZ_MSG_GPU_3D_VIEWPORT:
+        return haltz_gpu_3d_viewport_unpack(&cmd->u.g3d_viewport, buf, len);
+    case HALTZ_MSG_GPU_3D_CAMERA:
+        return haltz_gpu_3d_camera_unpack(&cmd->u.g3d_camera, buf, len);
+    case HALTZ_MSG_GPU_3D_LIGHT:
+        return haltz_gpu_3d_light_unpack(&cmd->u.g3d_light, buf, len);
+    case HALTZ_MSG_GPU_3D_MATERIAL:
+        return haltz_gpu_3d_material_unpack(&cmd->u.g3d_material, buf, len);
+    case HALTZ_MSG_GPU_3D_MESH:
+        return haltz_gpu_3d_mesh_unpack(&cmd->u.g3d_mesh, buf, len);
+    case HALTZ_MSG_GPU_3D_VERTS:
+        return haltz_gpu_3d_verts_unpack(&cmd->u.g3d_verts, buf, len);
+    case HALTZ_MSG_GPU_3D_TRIS:
+        return haltz_gpu_3d_tris_unpack(&cmd->u.g3d_tris, buf, len);
+    case HALTZ_MSG_GPU_3D_OBJECT:
+        return haltz_gpu_3d_object_unpack(&cmd->u.g3d_object, buf, len);
     default:
         return HALTZ_ERR_UNKNOWN_TYPE;
     }
@@ -810,6 +1260,7 @@ haltz_err_t haltz_gpu_cmd_pack(const haltz_gpu_cmd_t *cmd, uint8_t *buf, size_t 
     switch (cmd->type) {
     case HALTZ_MSG_GPU_INIT:
     case HALTZ_MSG_GPU_STATUS_REQ:
+    case HALTZ_MSG_GPU_3D_RESET:
         return pack_done(out_len, 0);
     case HALTZ_MSG_GPU_PRESENT:
         return haltz_gpu_present_pack(&cmd->u.present, buf, cap, out_len);
@@ -847,6 +1298,22 @@ haltz_err_t haltz_gpu_cmd_pack(const haltz_gpu_cmd_t *cmd, uint8_t *buf, size_t 
         return haltz_gpu_bmp_line_pack(&cmd->u.bmp_line, buf, cap, out_len);
     case HALTZ_MSG_GPU_BMP_COPY:
         return haltz_gpu_bmp_copy_pack(&cmd->u.bmp_copy, buf, cap, out_len);
+    case HALTZ_MSG_GPU_3D_VIEWPORT:
+        return haltz_gpu_3d_viewport_pack(&cmd->u.g3d_viewport, buf, cap, out_len);
+    case HALTZ_MSG_GPU_3D_CAMERA:
+        return haltz_gpu_3d_camera_pack(&cmd->u.g3d_camera, buf, cap, out_len);
+    case HALTZ_MSG_GPU_3D_LIGHT:
+        return haltz_gpu_3d_light_pack(&cmd->u.g3d_light, buf, cap, out_len);
+    case HALTZ_MSG_GPU_3D_MATERIAL:
+        return haltz_gpu_3d_material_pack(&cmd->u.g3d_material, buf, cap, out_len);
+    case HALTZ_MSG_GPU_3D_MESH:
+        return haltz_gpu_3d_mesh_pack(&cmd->u.g3d_mesh, buf, cap, out_len);
+    case HALTZ_MSG_GPU_3D_VERTS:
+        return haltz_gpu_3d_verts_pack(&cmd->u.g3d_verts, buf, cap, out_len);
+    case HALTZ_MSG_GPU_3D_TRIS:
+        return haltz_gpu_3d_tris_pack(&cmd->u.g3d_tris, buf, cap, out_len);
+    case HALTZ_MSG_GPU_3D_OBJECT:
+        return haltz_gpu_3d_object_pack(&cmd->u.g3d_object, buf, cap, out_len);
     default:
         return HALTZ_ERR_UNKNOWN_TYPE;
     }
