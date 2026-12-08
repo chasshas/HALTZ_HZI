@@ -403,6 +403,33 @@ static void sink(const haltz_gpu_cmd_t *cmd, void *ctx) {
     }
 }
 
+static int same_camera(const haltz_gpu_3d_camera_t *a, const haltz_gpu_3d_camera_t *b) {
+    return a->x == b->x && a->y == b->y && a->z == b->z && a->yaw == b->yaw &&
+           a->pitch == b->pitch && a->roll == b->roll && a->fov == b->fov && a->near == b->near &&
+           a->far == b->far;
+}
+
+static int same_light(const haltz_gpu_3d_light_t *a, const haltz_gpu_3d_light_t *b) {
+    return a->yaw == b->yaw && a->pitch == b->pitch && a->ambient == b->ambient &&
+           a->diffuse == b->diffuse;
+}
+
+static int same_object(const haltz_gpu_3d_object_t *a, const haltz_gpu_3d_object_t *b) {
+    return a->id == b->id && a->mesh == b->mesh && a->flags == b->flags && a->x == b->x &&
+           a->y == b->y && a->z == b->z && a->yaw == b->yaw && a->pitch == b->pitch &&
+           a->roll == b->roll && a->scale == b->scale;
+}
+
+static int same_vertex(const haltz_gpu_3d_vertex_t *a, const haltz_gpu_3d_vertex_t *b) {
+    return a->x == b->x && a->y == b->y && a->z == b->z && a->nx == b->nx && a->ny == b->ny &&
+           a->nz == b->nz;
+}
+
+static int same_triangle(const haltz_gpu_3d_triangle_t *a, const haltz_gpu_3d_triangle_t *b) {
+    return a->a == b->a && a->b == b->b && a->c == b->c && a->material == b->material &&
+           memcmp(a->uv, b->uv, sizeof(a->uv)) == 0;
+}
+
 static int states_equal(const gpu_state_t *a, const gpu_state_t *b, int verbose) {
 #define SAME(field)                                                                            \
     do {                                                                                       \
@@ -430,11 +457,23 @@ static int states_equal(const gpu_state_t *a, const gpu_state_t *b, int verbose)
     SAME(scroll_y);
     SAME(sprites);
     SAME(bitmap);
+    /* The 3D structs have padding bytes, which no command defines: compare field by field. */
     SAME(g3d.viewport);
-    SAME(g3d.camera);
-    SAME(g3d.light);
+    if (!same_camera(&a->g3d.camera, &b->g3d.camera) || !same_light(&a->g3d.light, &b->g3d.light)) {
+        if (verbose) {
+            printf("  differs: g3d.camera or g3d.light\n");
+        }
+        ok = 0;
+    }
     SAME(g3d.materials);
-    SAME(g3d.objects);
+    for (int i = 0; i < HALTZ_GPU_3D_OBJECTS; i++) {
+        if (!same_object(&a->g3d.objects[i], &b->g3d.objects[i])) {
+            if (verbose) {
+                printf("  differs: g3d.objects[%d]\n", i);
+            }
+            ok = 0;
+        }
+    }
     SAME(g3d.verts_used);
     SAME(g3d.tris_used);
     /* Meshes: same places and sizes, same contents within their sizes. The extent may only
@@ -444,11 +483,13 @@ static int states_equal(const gpu_state_t *a, const gpu_state_t *b, int verbose)
         int same = ma->verts == mb->verts && ma->tris == mb->tris && mb->extent <= ma->extent;
         if (same && ma->verts != 0) {
             same = ma->vert0 == mb->vert0 && ma->tri0 == mb->tri0 &&
-                   ma->vert_room == mb->vert_room && ma->tri_room == mb->tri_room &&
-                   memcmp(&a->g3d.vert_pool[ma->vert0], &b->g3d.vert_pool[mb->vert0],
-                          ma->verts * sizeof(a->g3d.vert_pool[0])) == 0 &&
-                   memcmp(&a->g3d.tri_pool[ma->tri0], &b->g3d.tri_pool[mb->tri0],
-                          ma->tris * sizeof(a->g3d.tri_pool[0])) == 0;
+                   ma->vert_room == mb->vert_room && ma->tri_room == mb->tri_room;
+            for (int k = 0; same && k < ma->verts; k++) {
+                same = same_vertex(&a->g3d.vert_pool[ma->vert0 + k], &b->g3d.vert_pool[mb->vert0 + k]);
+            }
+            for (int k = 0; same && k < ma->tris; k++) {
+                same = same_triangle(&a->g3d.tri_pool[ma->tri0 + k], &b->g3d.tri_pool[mb->tri0 + k]);
+            }
         }
         if (!same) {
             if (verbose) {
