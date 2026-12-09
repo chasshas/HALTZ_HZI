@@ -14,6 +14,7 @@
 
 #include "haltz/gpu.h"
 #include "haltz/io_msgs.h"
+#include "haltz/leds_plus.h"
 
 /* ---- clock (shim.c) ---------------------------------------------------------------------- */
 
@@ -31,6 +32,8 @@ void sim_gpu_init(void);
  * returns true. Marks every PRESENT so far as shown (what gpu_vsync waits for). */
 bool sim_gpu_frame(uint16_t *fb, uint8_t *backlight);
 uint32_t sim_gpu_presents(void);
+/* The GPU module's 595 LEDs (haltz/leds_plus.h): ring bar (always empty here), activity. */
+void sim_gpu_leds(uint8_t chips[HALTZ_LEDS_GPU_CHIPS]);
 
 /* ---- I/O board (sim_io.c): implements io.h's io_cmd and io_get_input ------------------- */
 
@@ -44,6 +47,8 @@ void sim_io_led(uint8_t rgb[3]);
 void sim_io_voices(uint16_t hz[2]);
 /* Sound: n mono samples at rate Hz, moving the sequencer forward by the same time. */
 void sim_io_audio(int16_t *out, int n, int rate);
+/* The I/O module's 595 LEDs (haltz/leds_plus.h). */
+void sim_io_leds(uint8_t chips[HALTZ_LEDS_IO_CHIPS]);
 /* Without an audio device: move the sequencer forward to now. */
 void sim_io_tick(void);
 
@@ -53,7 +58,7 @@ int sim_save_open(const char *path);
 
 /* ---- sim_panel.c: the HZI+ front panel (panel.h) ---- */
 void sim_panel_set_cpu_knob(uint8_t knob);
-uint8_t sim_panel_leds(void);
+void sim_panel_leds(uint16_t *pc, uint8_t *op); /* what the 24 LEDs show */
 void sim_panel_step(void); /* one STEP press */
 
 /* ---- BOOT button (hzsim.c) --------------------------------------------------------------- */

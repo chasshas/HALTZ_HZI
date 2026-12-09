@@ -8,6 +8,13 @@
  * bottom until a key brings the list back. MENU (HID Application, the HZI+ keyboard's MENU key)
  * at any time: the program ends and the list comes back at once.
  *
+ * HZI+ (docs/hziplus-v1.md section 6):
+ *   - The bottom row of the list is the status line (launcher_status(), from status_line.c);
+ *     the help lines sit above it.
+ *   - Attract mode: after launcher_set_attract()'s idle time without input (on any screen, a
+ *     program running or not) the demo programs take turns, each for its run time or until it
+ *     ends. Any input (launcher_input()) ends attract mode and brings back the list.
+ *
  * Not thread-safe: call everything from one task (the board's console task, hzsim's main loop).
  */
 #ifndef HALTZ_CPU_LAUNCHER_H
@@ -24,11 +31,12 @@ extern "C" {
 #endif
 
 #define LAUNCHER_MAX_PROGS 10 /* keys 1-9 and 0 */
-#define LAUNCHER_MAX_HELP  6  /* help lines at the bottom of the list */
+#define LAUNCHER_MAX_HELP  6  /* help lines at the bottom of the list, above the status row */
+#define LAUNCHER_MAX_ATTRACT 4
 
 typedef struct {
     const char *title;
-    const char *desc; /* one line, up to 38 characters; NULL or "" for none */
+    const char *desc; /* one line, up to 35 characters (from column 5); NULL or "" for none */
     const uint8_t *image;
     size_t len;
 } launcher_prog_t;
@@ -69,6 +77,25 @@ bool launcher_poll(void);
 
 /* The bottom line "Program ended. Press any key." over the program's last picture. */
 void launcher_show_ended(void);
+
+/* The status row's text (at most 40 characters; NULL or "" for an empty row). Drawn and
+ * presented at once if the list is on the screen and the text changed. */
+void launcher_status(const char *text);
+
+/* Attract mode: the programs with these titles (in this order; unknown titles are skipped)
+ * take turns after idle_ms without input, each for at most run_ms. idle_ms 0 = off (the
+ * default). The strings must stay valid. */
+void launcher_set_attract(const char *const *titles, size_t n, uint32_t idle_ms, uint32_t run_ms);
+
+/* Call often with the time in ms (any clock that counts up). Starts and moves attract mode. */
+void launcher_tick(uint32_t now_ms);
+
+/* A visitor did something: a key down, a console character, a stick button. Restarts the idle
+ * time. True if attract mode was running: it ends (the list comes back) and the input is used
+ * up: don't pass it on. */
+bool launcher_input(void);
+
+bool launcher_attract_running(void);
 
 launcher_screen_t launcher_screen(void);
 const char *launcher_running_title(void); /* "" when none has run yet */

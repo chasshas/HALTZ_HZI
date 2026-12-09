@@ -6,11 +6,14 @@
  *   keyboard (I/O board)  the launcher's keys, then the running program's (vm_key_event)
  *   USB console           digits start programs; while one runs, h c n x d drive the monitor
  * There is no card slot, no burner and no key that writes flash.
+ * After PLUS_ATTRACT_IDLE_MS without input the demos take turns (attract mode, launcher.h);
+ * the bottom row is the status line (status_line.h).
  */
 #include "plus_run.h"
 
 #include <stdio.h>
 
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -19,10 +22,21 @@
 #include "haltz/io.h"
 #include "io.h"
 #include "launcher.h"
+#include "status_line.h"
 #include "vm_builtin.h"
 #include "vm_task.h"
 
+#define PLUS_ATTRACT_IDLE_MS 120000u /* 2 minutes without input: attract mode */
+#define PLUS_ATTRACT_RUN_MS  20000u  /* each demo's turn */
+
 static launcher_prog_t s_progs[LAUNCHER_MAX_PROGS];
+
+/* The demos of attract mode, in turn (titles of vm_builtins[]). */
+static const char *const k_attract[] = {"CUBE3D", "PLAY", "BUSDEMO"};
+
+static uint32_t now_ms(void) {
+    return (uint32_t)(esp_timer_get_time() / 1000);
+}
 
 static const char *const k_help[] = {
     "Up / Down and Enter, or a number",
@@ -36,6 +50,9 @@ static void io_events(void) {
     while (io_get_event(&ev, 0)) {
         switch (ev.type) {
         case IO_EV_KEY:
+            if (ev.u.key.down && launcher_input()) {
+                break; /* it ended attract mode */
+            }
             if (launcher_menu_key(&ev.u.key)) {
                 break; /* MENU: back to the list */
             }
@@ -55,8 +72,13 @@ static void io_events(void) {
                 printf("io: link down\n");
             }
             break;
+        case IO_EV_STICK:
+            if (ev.u.stick.pressed != 0) {
+                launcher_input(); /* a visitor is there; ends attract mode */
+            }
+            break; /* programs read the stick with system calls */
         default:
-            break; /* the stick and the knob: programs read them with system calls */
+            break; /* the knob: programs read it with system calls */
         }
     }
 }
@@ -71,6 +93,8 @@ void plus_run(void) {
                                        vm_builtins[n].image, vm_builtins[n].len};
     }
     launcher_init("HZI+   HALTZ COMPUTER", s_progs, n, k_help, sizeof k_help / sizeof k_help[0]);
+    launcher_set_attract(k_attract, sizeof k_attract / sizeof k_attract[0], PLUS_ATTRACT_IDLE_MS,
+                         PLUS_ATTRACT_RUN_MS);
     launcher_show(); /* if the GPU link isn't up yet, the driver's shadow keeps it */
     printf("HZI+: launcher on the screen. Console: 1-%u start a program; while one runs:\n"
            "      h halt, c continue, n step, x exit, d dump\n",
@@ -78,7 +102,7 @@ void plus_run(void) {
 
     for (;;) {
         int c = con_read_key();
-        if (c != EOF) {
+        if (c != EOF && !launcher_input()) {
             if (vm_active()) {
                 vm_console_key(c);
             } else {
@@ -86,9 +110,11 @@ void plus_run(void) {
             }
         }
         io_events();
+        launcher_tick(now_ms());
         if (launcher_poll()) {
             launcher_show_ended();
         }
+        status_line_tick(now_ms());
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }

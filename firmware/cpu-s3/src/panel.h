@@ -1,6 +1,7 @@
 /*
  * HALTZ CPU: the HZI+ front panel on the CPU module (docs/hziplus-v1.md section 5,
- * docs/wiring-plus-v1.md): CPU and bus speed knobs, 8 LEDs, the STEP button.
+ * docs/wiring-plus-v1.md): CPU and bus speed knobs, 24 LEDs (PC and opcode, three 74HC595s),
+ * the STEP button.
  *
  * Board: panel.c; it only touches the pins in the plus build (HALTZ_PLUS); otherwise the knobs
  * read full speed and the rest does nothing. hzsim: sim_panel.c.
@@ -27,8 +28,9 @@ uint8_t panel_bus_knob(void);
 /* True once for every STEP press (debounced). Any task. */
 bool panel_step_take(void);
 
-/* The 8 LEDs, bit 0 = the first LED. Called from the VM task. */
-void panel_leds(uint8_t bits);
+/* The LEDs: the VM's program counter (16) and the opcode at it (8), haltz/leds_plus.h.
+ * Shifts out only when something changed. Called from the VM task. */
+void panel_show(uint16_t pc, uint8_t op);
 
 #ifdef __cplusplus
 }

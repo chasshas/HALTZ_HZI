@@ -1,6 +1,7 @@
 /*
  * HALTZ CPU: the HZI+ front panel (panel.h). Knobs on ADC1 (GPIO1, GPIO2), averaged and
  * filtered like the I/O board's knob, reported with a little hysteresis so they don't jitter.
+ * The 24 LEDs (PC and opcode) are three 74HC595s on GPIO4-6 (haltz/leds_plus.h).
  */
 #include "panel.h"
 
@@ -8,6 +9,7 @@
 #include <stdlib.h>
 
 #include "board_pins.h"
+#include "haltz/leds_plus.h"
 #include "plus_config.h"
 
 #if HALTZ_PLUS
@@ -24,7 +26,6 @@
 #define KNOB_HYST      2
 #define STEP_DEBOUNCE  3 /* samples (30 ms) */
 
-static const int k_led_pins[8] = PIN_PANEL_LEDS;
 
 static adc_oneshot_unit_handle_t s_adc;
 static adc_channel_t s_ch[2];
@@ -32,8 +33,26 @@ static int s_filt16[2];
 static volatile uint8_t s_knob[2] = {255, 255};
 static volatile uint32_t s_step_presses;
 static uint32_t s_step_taken;
-static uint8_t s_leds_shown;
+static uint8_t s_leds_shown[HALTZ_LEDS_CPU_CHIPS];
 static bool s_started;
+
+/* 24 bits into the 595 chain, then the latch: the LEDs change all at once. A few us. */
+static void shift_out(const uint8_t chips[HALTZ_LEDS_CPU_CHIPS]) {
+    uint8_t order[HALTZ_LEDS_CPU_CHIPS];
+    haltz_leds_shift_order(chips, HALTZ_LEDS_CPU_CHIPS, order);
+    for (int b = 0; b < HALTZ_LEDS_CPU_CHIPS; b++) {
+        for (int i = 7; i >= 0; i--) {
+            gpio_set_level(PIN_PANEL_SER, (order[b] >> i) & 1u);
+            gpio_set_level(PIN_PANEL_SRCLK, 1);
+            gpio_set_level(PIN_PANEL_SRCLK, 0);
+        }
+    }
+    gpio_set_level(PIN_PANEL_RCLK, 1);
+    gpio_set_level(PIN_PANEL_RCLK, 0);
+    for (int i = 0; i < HALTZ_LEDS_CPU_CHIPS; i++) {
+        s_leds_shown[i] = chips[i];
+    }
+}
 
 static int read_avg(adc_channel_t ch) {
     int sum = 0;
@@ -79,10 +98,7 @@ esp_err_t panel_start(void) {
     if (s_started) {
         return ESP_ERR_INVALID_STATE;
     }
-    uint64_t mask = 0;
-    for (int i = 0; i < 8; i++) {
-        mask |= 1ull << k_led_pins[i];
-    }
+    uint64_t mask = (1ull << PIN_PANEL_SER) | (1ull << PIN_PANEL_SRCLK) | (1ull << PIN_PANEL_RCLK);
     gpio_config_t out = {.pin_bit_mask = mask, .mode = GPIO_MODE_OUTPUT};
     esp_err_t err = gpio_config(&out);
     gpio_config_t in = {.pin_bit_mask = 1ull << PIN_PANEL_STEP,
@@ -108,15 +124,13 @@ esp_err_t panel_start(void) {
         printf("panel: not started: %s (knobs read full speed)\n", esp_err_to_name(err));
         return err;
     }
-    for (int i = 0; i < 8; i++) {
-        gpio_set_level(k_led_pins[i], 0);
-    }
+    s_started = true;
+    shift_out((const uint8_t[HALTZ_LEDS_CPU_CHIPS]){0}); /* the 595s power up with any value */
     for (int i = 0; i < 2; i++) { /* start the filters at the knobs' positions */
         s_filt16[i] = read_avg(s_ch[i]) * 16;
         int k = (s_filt16[i] / 16 - KNOB_LO) * 255 / (KNOB_HI - KNOB_LO);
         s_knob[i] = (uint8_t)(k < 0 ? 0 : (k > 255 ? 255 : k));
     }
-    s_started = true;
     if (xTaskCreatePinnedToCore(panel_task, "panel", 3072, NULL, 3, NULL, 0) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
@@ -141,17 +155,17 @@ bool panel_step_take(void) {
     return false;
 }
 
-void panel_leds(uint8_t bits) {
+void panel_show(uint16_t pc, uint8_t op) {
     if (!s_started) {
         return;
     }
-    uint8_t diff = (uint8_t)(bits ^ s_leds_shown);
-    for (int i = 0; i < 8; i++) {
-        if (diff & (1u << i)) {
-            gpio_set_level(k_led_pins[i], (bits >> i) & 1u);
-        }
+    const uint8_t chips[HALTZ_LEDS_CPU_CHIPS] = {[HALTZ_LEDS_CPU_PC_LO] = (uint8_t)pc,
+                                                 [HALTZ_LEDS_CPU_PC_HI] = (uint8_t)(pc >> 8),
+                                                 [HALTZ_LEDS_CPU_OP] = op};
+    if (chips[0] != s_leds_shown[0] || chips[1] != s_leds_shown[1] ||
+        chips[2] != s_leds_shown[2]) {
+        shift_out(chips);
     }
-    s_leds_shown = bits;
 }
 
 #else /* the original HALTZ build: no panel; the RC522 has these pins */
@@ -172,8 +186,9 @@ bool panel_step_take(void) {
     return false;
 }
 
-void panel_leds(uint8_t bits) {
-    (void)bits;
+void panel_show(uint16_t pc, uint8_t op) {
+    (void)pc;
+    (void)op;
 }
 
 #endif

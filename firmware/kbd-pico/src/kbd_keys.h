@@ -52,6 +52,10 @@ bool kbd_ghosted(const kbd_raw_t *raw);
 /* One whole scan of the matrix and the loose keys. True when k->report changed. */
 bool kbd_scan(kbd_t *k, const kbd_raw_t *raw);
 
+/* The sticky modifiers waiting for the next key, as KB_STATUS flags
+ * (HALTZ_KBD_STATUS_STICKY_*; the I/O module shows them on its LEDs). */
+uint8_t kbd_sticky_flags(const kbd_t *k);
+
 /* The HID usage of matrix key (row, col) on the base or the Fn layer (0 = none). */
 uint8_t kbd_usage(int row, int col, bool fn);
 

@@ -7,7 +7,7 @@
  *   rows 5, 6    program 1: number and title; description under it
  *   rows 8, 9    program 2 ... (three rows each with up to 6 programs, two rows each with
  *                more: up to 10 programs in rows 5-24)
- *   last rows    help lines, bottom row last
+ *   last rows    help lines, then the status row (HZI+) at the bottom
  * The chosen program's title row is drawn inverted.
  */
 #include "launcher.h"
@@ -34,6 +34,21 @@ static size_t s_sel;
 static launcher_screen_t s_screen = LAUNCHER_LIST;
 static const char *s_running = "";
 static bool s_menu_back; /* MENU ended the program: the list, not the "ended" line */
+
+#define ROW_STATUS (HALTZ_GPU_TEXT_ROWS - 1)
+static char s_status[HALTZ_GPU_TEXT_COLS + 1];
+
+/* Attract mode */
+static const char *const *s_attract_titles;
+static size_t s_attract_n;
+static uint32_t s_idle_ms, s_run_ms;
+static bool s_attract;        /* running */
+static size_t s_attract_next; /* index into s_attract_titles */
+static size_t s_attract_sel;  /* the list's choice before attract mode */
+static uint32_t s_now, s_last_input, s_attract_since;
+static bool s_have_time;
+
+static void attract_next(void);
 
 void launcher_init(const char *heading, const launcher_prog_t *progs, size_t n,
                    const char *const *help, size_t nhelp) {
@@ -66,6 +81,17 @@ static void draw_entry(size_t i) {
     }
 }
 
+static void draw_status(void) {
+    if (s_status[0] == '\0') {
+        gpu_text_fill(0, ROW_STATUS, HALTZ_GPU_TEXT_COLS, 1, ' ', HALTZ_COLOR_WHITE,
+                      HALTZ_COLOR_BACKDROP);
+        return;
+    }
+    char line[HALTZ_GPU_TEXT_COLS + 1];
+    snprintf(line, sizeof line, "%-40s", s_status);
+    gpu_text_print(0, ROW_STATUS, HALTZ_COLOR_BLACK, HALTZ_COLOR_LIGHT_GREY, line);
+}
+
 void launcher_show(void) {
     gpu_init_picture();
     gpu_text_print(1, ROW_HEADING, HALTZ_COLOR_YELLOW, HALTZ_COLOR_BACKDROP, s_heading);
@@ -75,13 +101,28 @@ void launcher_show(void) {
         draw_entry(i);
     }
     for (size_t i = 0; i < s_nhelp; i++) {
-        uint8_t row = (uint8_t)(HALTZ_GPU_TEXT_ROWS - s_nhelp + i);
+        uint8_t row = (uint8_t)(ROW_STATUS - s_nhelp + i);
         gpu_text_print(1, row, HALTZ_COLOR_LIGHT_BLUE, HALTZ_COLOR_BACKDROP, s_help[i]);
     }
+    draw_status();
     gpu_text_cursor(0, 0, HALTZ_GPU_CURSOR_OFF);
     gpu_present();
     io_led(HALTZ_IO_LED_BREATHE, 0, 0, 255, 2000, 0); /* standing by, as at boot */
     s_screen = LAUNCHER_LIST;
+}
+
+void launcher_status(const char *text) {
+    if (text == NULL) {
+        text = "";
+    }
+    if (strncmp(text, s_status, HALTZ_GPU_TEXT_COLS) == 0) {
+        return;
+    }
+    snprintf(s_status, sizeof s_status, "%s", text);
+    if (s_screen == LAUNCHER_LIST && !vm_active()) {
+        draw_status();
+        gpu_present();
+    }
 }
 
 void launcher_show_ended(void) {
@@ -190,6 +231,10 @@ bool launcher_menu_key(const io_key_event_t *ev) {
 
 bool launcher_poll(void) {
     if (s_screen == LAUNCHER_PROGRAM && !vm_active()) {
+        if (s_attract) {
+            attract_next(); /* the demo ended (or its time is up): the next one */
+            return false;
+        }
         if (s_menu_back) {
             s_menu_back = false;
             launcher_show();
@@ -199,6 +244,97 @@ bool launcher_poll(void) {
         return true;
     }
     return false;
+}
+
+/* ---- attract mode ---- */
+
+static bool find_title(const char *title, size_t *out) {
+    for (size_t i = 0; i < s_n; i++) {
+        if (strcmp(s_progs[i].title, title) == 0) {
+            *out = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Start the next demo; none can start: attract mode ends. */
+static void attract_next(void) {
+    for (size_t tries = 0; tries < s_attract_n; tries++) {
+        size_t k = s_attract_next;
+        s_attract_next = (s_attract_next + 1) % s_attract_n;
+        size_t i;
+        if (find_title(s_attract_titles[k], &i) && launcher_start(i)) {
+            s_attract_since = s_now;
+            printf("launcher: attract mode, %s\n", s_progs[i].title);
+            return;
+        }
+    }
+    s_attract = false;
+    s_sel = s_attract_sel;
+    launcher_show();
+}
+
+static void attract_start(void) {
+    s_attract = true;
+    s_attract_sel = s_sel;
+    s_attract_next = 0;
+    s_menu_back = false;
+    if (vm_active()) {
+        vm_end(); /* a visitor's program left alone: launcher_poll() starts the first demo */
+        s_attract_since = s_now;
+    } else {
+        attract_next();
+    }
+}
+
+void launcher_set_attract(const char *const *titles, size_t n, uint32_t idle_ms, uint32_t run_ms) {
+    s_attract_titles = titles;
+    s_attract_n = titles != NULL ? (n < LAUNCHER_MAX_ATTRACT ? n : LAUNCHER_MAX_ATTRACT) : 0;
+    s_idle_ms = s_attract_n > 0 ? idle_ms : 0;
+    s_run_ms = run_ms;
+}
+
+void launcher_tick(uint32_t now_ms) {
+    s_now = now_ms;
+    if (!s_have_time) {
+        s_have_time = true;
+        s_last_input = now_ms;
+    }
+    if (s_idle_ms == 0) {
+        return;
+    }
+    if (!s_attract) {
+        if (now_ms - s_last_input >= s_idle_ms) {
+            attract_start();
+        }
+        return;
+    }
+    if (vm_active() && s_run_ms > 0 && now_ms - s_attract_since >= s_run_ms) {
+        vm_end(); /* its turn is over; launcher_poll() starts the next */
+        s_attract_since = now_ms; /* once */
+    }
+}
+
+bool launcher_input(void) {
+    s_last_input = s_now;
+    if (!s_attract) {
+        return false;
+    }
+    s_attract = false;
+    s_sel = s_attract_sel;
+    printf("launcher: attract mode ended\n");
+    if (vm_active()) {
+        s_menu_back = true; /* launcher_poll() shows the list when the demo has ended */
+        vm_end();
+    } else {
+        launcher_show();
+    }
+    return true;
+}
+
+bool launcher_attract_running(void) {
+    return s_attract;
 }
 
 launcher_screen_t launcher_screen(void) {

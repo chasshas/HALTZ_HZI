@@ -1,6 +1,9 @@
 # HZI+ wiring v1 (provisional)
 
-Status: draft, rev 1, 2026-12-09. Goes with hziplus-v1.md. Everything in wiring-v1.md still holds
+Status: draft, rev 2, 2026-12-09. Goes with hziplus-v1.md.
+Rev 2: module LEDs through 74HC595 chains (CPU 24, GPU 16, I/O 16); the front panel moves
+from 8 pins to a chain on GPIO4-6; more LEDs straight on wires (buzzers, stick button, loose
+keys, power, the chains' own wires). Everything in wiring-v1.md still holds
 (ground rules, pins to avoid, wiring 2 for the GPU) except the RC522, which HZI+ doesn't use.
 Pico pins are given as GPx (physical pin number).
 
@@ -17,13 +20,45 @@ Pico pins are given as GPx (physical pin number).
 ## The two LED circuits
 | Circuit | Wiring | Lights when | Used for |
 |---|---|---|---|
-| A, "lit = 1" | signal -> 1 k -> LED anode; LED cathode -> GND | the wire is HIGH | data and clock wires, BUSY, front panel |
+| A, "lit = 1" | signal -> 1 k -> LED anode; LED cathode -> GND | the wire is HIGH | data and clock wires, BUSY, 595 outputs, buzzers |
 | B, "lit = active" | 3V3 -> 1 k -> LED anode; LED cathode -> signal | the wire is LOW | active-low control wires: CS, reset lines, key matrix |
 Signage rule for visitors: **data LEDs: lit = 1. Control LEDs: lit = active.**
 
 Reset lines are open-drain with a pull-up (S3 -> Pico RUN, S3 -> ESP32 EN, ESP32 -> keyboard Pico
 RUN). They must use circuit B. Circuit A there would pull the line down through the LED and can
 hold the board in reset.
+
+## Module LEDs: 74HC595 chains
+Rule of thumb: **a signal on a wire gets its LED on the wire; a value inside a chip goes out
+through a 595.** The PC, the GPU's receive ring or a sticky Shift are on no wire, so each
+module shifts them out to a chain of 74HC595s on three pins. The bit meanings are in one place,
+`shared/haltz_proto/include/haltz/leds_plus.h` (firmware, hzsim and the labels use it).
+- Chain: the board's SER pin -> 595 #0 SER (pin 14); #0 QH' (pin 9) -> #1 SER, and so on.
+  SRCLK (pin 11) and RCLK (pin 12) of every chip joined to the board's two pins.
+- OE (pin 13) to GND, MR (pin 10) to 3V3, VCC (pin 16) to 3V3, GND (pin 8) to GND, a 100 nF
+  capacitor across VCC-GND at every chip.
+- Outputs QA..QH (pins 15, 1-7) each -> 1 k -> LED -> GND (circuit A). QA is the first LED of
+  the strip (bit 0). A 595 is good for about 70 mA in all: 8 LEDs at 1.5 mA is far below.
+- The three chain wires may get an LED each too (circuit A): at full speed they glow, slowed
+  down they flicker with every update.
+
+| Module | Board pins (SER, SRCLK, RCLK) | Chips | Chip 0 | Chip 1 | Chip 2 |
+|---|---|---|---|---|---|
+| CPU | S3 GPIO4, 5, 6 | 3 | PC bits 0-7 | PC bits 8-15 | opcode at PC |
+| GPU | Pico #1 GP2, GP3, GP27 | 2 | receive ring fill (bar of 8) | activity: text, tile, sprite, bitmap, 3D, PRESENT, BUSY, held by the knob | |
+| I/O | ESP32 GPIO14, 22, 23 | 2 | stick up, down, left, right, stick button, key held, knob turning, Bluetooth | voice A, voice B, CPU link, keyboard link, KB_KEYS, sticky Shift, Ctrl, Fn | |
+Short events (a command, a PRESENT, KB_KEYS) stay lit 80 ms so the eye sees them.
+GP27 on Pico #1 was the optional HDMI hot-plug input: HZI+ uses it for the chain instead.
+
+## More LEDs straight on wires
+| Wire | Circuit | Note |
+|---|---|---|
+| Buzzer A (ESP32 GPIO25), buzzer B (GPIO26) | A | the PWM makes it glow while the voice sounds |
+| Stick button (ESP32 GPIO32) | B | active low, pull-up |
+| Loose keys (keyboard GP18-22, GP27) | B | lit while pressed |
+| 3V3 of every module | 3V3 -> 1 k -> LED -> GND | power on |
+| The 595 chain wires (SER, SRCLK, RCLK) of every module | A | |
+Not on: analog wires, HDMI, TFT (rule 4 above).
 
 ## Link bars
 ### GPU link (S3 <-> Pico #1), 7 LEDs
@@ -57,10 +92,10 @@ The RC522's pins (GPIO4-7, 15) are free in the plus build. They can't be used fo
 |---|---|---|
 | CPU knob wiper | GPIO1 | ADC1 channel 0; knob ends on 3V3 and GND |
 | Bus knob wiper | GPIO2 | ADC1 channel 1; knob ends on 3V3 and GND |
-| Front panel bit 0..7 | GPIO4, 5, 6, 7, 15, 47, 39, 40 | circuit A each |
+| Front panel chain SER, SRCLK, RCLK | GPIO4, 5, 6 | three 595s: PC (16) and opcode (8), section "Module LEDs" |
 | STEP button | GPIO41 | to GND, internal pull-up |
 | RUN/HALT | on-board RGB LED | no wiring |
-| spare | GPIO42 | |
+| spare | GPIO7, 15, 47, 39, 40, 42 | | |
 Unchanged: power button GPIO16, GPU link, I/O link (wiring-v1.md stages 1, 3, 4).
 
 ## GPU module (Pico 2 W #1, wiring 2)
@@ -68,7 +103,7 @@ Unchanged: power button GPIO16, GPU link, I/O link (wiring-v1.md stages 1, 3, 4)
 |---|---|
 | GPU knob wiper | GP28, pin 34 (ADC2); read by the plus build (`-DHALTZ_PLUS=ON`) |
 | GPU knob ends | 3V3(OUT) pin 36, AGND pin 33 |
-GP2, GP3 and GP27 stay spare (GP27 is the optional HDMI hot-plug input).
+| LED chain SER, SRCLK, RCLK | GP2 pin 4, GP3 pin 5, GP27 pin 32 (two 595s) |
 
 ## I/O module (ESP32 DevKit V1)
 | Part | ESP32 pin | Note |
@@ -77,7 +112,8 @@ GP2, GP3 and GP27 stay spare (GP27 is the optional HDMI hot-plug input).
 | keyboard link RX1 | GPIO13 | from keyboard TX |
 | keyboard link TX1 | GPIO4 | to keyboard RX |
 | keyboard reset | GPIO27 | open-drain, to keyboard Pico RUN |
-Spare after this: GPIO14, 22, 23, 33. The original knob (GPIO36) stays.
+| LED chain SER, SRCLK, RCLK | GPIO14, 22, 23 | two 595s; GPIO14 wiggles at boot, the latch keeps the LEDs still |
+Spare after this: GPIO33. The original knob (GPIO36) stays.
 
 ## Keyboard module (Pico 2 W #2)
 | Part | Pico #2 pins |
@@ -96,13 +132,20 @@ Spare: GP28.
   to Rn (join them on the base plate).
 - Each pad's 8-pin connector: on most pads pins 1-4 are the rows and 5-8 the columns, but check
   with a multimeter (press one key, find the two pins that close) before wiring.
-- Loose keys: one leg to the GPIO, the other to GND; internal pull-ups; circuit B LED optional.
+- Loose keys: one leg to the GPIO, the other to GND; internal pull-ups; a circuit B LED on each.
+  Their sticky state (tapped, waiting for the next key) is inside the Pico: it goes to the I/O
+  board in KB_STATUS and lights the I/O module's Shift / Ctrl / Fn LEDs.
 - Matrix LEDs (16, circuit B): on every column (lit = the column being scanned) and every row (lit =
   a key on that row is pressed in the column being scanned).
 
 ## LED count
-GPU link 7, I/O link 3, keyboard link 3, matrix 16, front panel 8: 37 LEDs and 37 resistors (1 k),
-plus the loose-key LEDs if wanted.
+| Group | LEDs |
+|---|---|
+| Link bars: GPU 7, I/O 3, keyboard 3 | 13 |
+| Keyboard matrix | 16 |
+| 595 chains: CPU 24, GPU 16, I/O 16 | 56 |
+| On wires: buzzers 2, stick button 1, loose keys 6, power 4, chain wires 9 | 22 |
+| **All** | **107** LEDs, 107 resistors (1 k), seven 74HC595s |
 
 ## Open questions
 - (Answered 2026-12-09: the keyboard board is Pico 2 W #2, as in the table above.)

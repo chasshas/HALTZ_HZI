@@ -69,6 +69,12 @@ void vm_key_event(const io_key_event_t *key);
  * d dump. Any other key prints the help. */
 void vm_console_key(int c);
 
+/* HZI+ status line over a running program (status_line.c): text for the bottom text row, or
+ * NULL / "" to give the row back. The VM task draws it between slices (the cells it covers are
+ * kept and put back), not while the monitor shows. If the program hasn't shown a frame for a
+ * second (slowed or paused), the VM task presents the picture itself. Any task. */
+void vm_set_status_line(const char *text);
+
 #ifdef __cplusplus
 }
 #endif

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "haltz/io.h"
+#include "haltz/kbd.h"
 #include "kbd_keys.h"
 
 static int g_checks;
@@ -131,6 +132,7 @@ static void test_sticky(void) {
     settle(&k, &shift);
     settle(&k, &none);
     CHECK(k.oneshot == (1u << KBD_SHIFT));
+    CHECK(kbd_sticky_flags(&k) == HALTZ_KBD_STATUS_STICKY_SHIFT);
     CHECK(settle(&k, &ra) && k.report.modifiers == HALTZ_IO_MOD_LSHIFT && has(&k.report, HALTZ_KEY_A));
     settle(&k, &none);
     CHECK(settle(&k, &rb) && k.report.modifiers == 0 && has(&k.report, 0x05));
@@ -151,6 +153,7 @@ static void test_sticky(void) {
     settle(&k, &shift);
     settle(&k, &none);
     CHECK(k.oneshot == 0);
+    CHECK(kbd_sticky_flags(&k) == 0);
     /* Tap Fn, then 1: F1. Tap Ctrl and Fn, then 2: Ctrl+F2. */
     kbd_raw_t fn = {{0}, 1u << KBD_FN}, ctrl = {{0}, 1u << KBD_CTRL};
     const int one[1][2] = {{0, 0}}, two[1][2] = {{0, 1}};

@@ -70,6 +70,7 @@ static haltz_decoder_t g_dec;
 static absolute_time_t g_last_rx;
 static bool g_rx_partial;
 static bool g_io_seen;
+static uint8_t g_sticky_sent; /* sticky flags in the last KB_STATUS sent for a change */
 static uint16_t g_crc_errors;
 static absolute_time_t g_next_status;
 
@@ -122,7 +123,7 @@ static void send_status(void) {
         .scans_per_s = (uint16_t)(g_scans_per_s > 0xFFFF ? 0xFFFF : g_scans_per_s),
         .ghosts = (uint16_t)g_kbd.ghosts,
         .crc_errors = g_crc_errors,
-        .flags = g_io_seen ? HALTZ_KBD_STATUS_IO_SEEN : 0,
+        .flags = (uint8_t)((g_io_seen ? HALTZ_KBD_STATUS_IO_SEEN : 0) | kbd_sticky_flags(&g_kbd)),
     };
     uint8_t p[HALTZ_MSG_KB_STATUS_LEN];
     haltz_kb_status_pack(&st, p, sizeof p);
@@ -243,6 +244,11 @@ static void matrix_step(void) {
         g_scans++;
         if (kbd_scan(&g_kbd, &g_raw)) {
             send_keys();
+        }
+        uint8_t sticky = kbd_sticky_flags(&g_kbd);
+        if (sticky != g_sticky_sent) {
+            g_sticky_sent = sticky;
+            send_status(); /* the I/O module's sticky LEDs follow at once */
         }
     }
     drive_col(g_col, true); /* read at the end of its step: long settled by then */

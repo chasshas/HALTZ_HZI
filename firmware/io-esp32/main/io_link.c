@@ -31,6 +31,7 @@
 #include "haltz_platform.h"
 #include "io_fx.h"
 #include "io_input.h"
+#include "io_leds.h"
 #include "io_speed.h"
 #include "kb_link.h"
 
@@ -69,6 +70,7 @@ static haltz_io_keys_t s_keys;
 static uint8_t s_dev_kind[HALTZ_IO_MAX_DEVICES];
 static uint8_t s_dev_battery[HALTZ_IO_MAX_DEVICES];
 static uint8_t s_devices; /* bit n = slot n connected */
+static haltz_leds_hold_t s_led_hold; /* HZI+ module LEDs: short events (io_leds.h) */
 
 static int64_t now_ms(void) {
     return esp_timer_get_time() / 1000;
@@ -306,6 +308,7 @@ static void drain_kb(void) {
         }
     }
     s_kb_keys = clean;
+    haltz_leds_hold_hit(&s_led_hold, HALTZ_LEDS_IO_KB_KEYS, (uint32_t)now_ms(), HALTZ_LEDS_HOLD_MS);
     update_keys();
 }
 
@@ -430,6 +433,35 @@ static void flush_decoder(void) {
 
 /* ---- the task ---------------------------------------------------------------------------- */
 
+/* HZI+: the module LEDs (haltz/leds_plus.h). Cheap: shifts only when a bit changed. */
+static void leds_poll(int64_t now) {
+    const input_state_t *in = input_state();
+    uint8_t chips[HALTZ_LEDS_IO_CHIPS];
+    uint8_t held = haltz_leds_hold_bits(&s_led_hold, (uint32_t)now);
+    chips[HALTZ_LEDS_IO_IN] = haltz_leds_stick(in->stick.x, in->stick.y, in->stick.buttons) |
+                              (s_keys.count > 0 ? HALTZ_LEDS_IO_KEY : 0) |
+                              (held & HALTZ_LEDS_IO_KNOB) | (s_devices ? HALTZ_LEDS_IO_BT : 0);
+    uint8_t tune_free[2];
+    uint8_t fx = fx_status(tune_free);
+    uint8_t out = (fx & HALTZ_IO_STATUS_VOICE_A) ? HALTZ_LEDS_IO_VOICE_A : 0;
+    out |= (fx & HALTZ_IO_STATUS_VOICE_B) ? HALTZ_LEDS_IO_VOICE_B : 0;
+    out |= s_s3_hellos > 0 ? HALTZ_LEDS_IO_CPU : 0; /* the S3 resets this board when it re-links */
+    kb_link_stats_t kb;
+    kb_link_get_stats(&kb);
+    if (kb.up) {
+        out |= HALTZ_LEDS_IO_KBD;
+        if (kb.have_status) {
+            uint8_t f = kb.status.flags;
+            out |= (f & HALTZ_KBD_STATUS_STICKY_SHIFT) ? HALTZ_LEDS_IO_SHIFT : 0;
+            out |= (f & HALTZ_KBD_STATUS_STICKY_CTRL) ? HALTZ_LEDS_IO_CTRL : 0;
+            out |= (f & HALTZ_KBD_STATUS_STICKY_FN) ? HALTZ_LEDS_IO_FN : 0;
+        }
+    }
+    out |= held & HALTZ_LEDS_IO_KB_KEYS;
+    chips[HALTZ_LEDS_IO_OUT] = out;
+    io_leds_show(chips);
+}
+
 static void link_task(void *arg) {
     (void)arg;
     static uint8_t buf[256];
@@ -479,6 +511,7 @@ static void link_task(void *arg) {
         }
         drain_bluetooth();
         drain_kb();
+        leds_poll(now);
         if (now >= next_speed) {
             next_speed = now + SPEED_KNOB_EVERY_MS;
             speed_poll();
@@ -495,6 +528,7 @@ static void link_task(void *arg) {
             }
             if (knob_changed) {
                 send_knob(true);
+                haltz_leds_hold_hit(&s_led_hold, HALTZ_LEDS_IO_KNOB, (uint32_t)now, 250);
             }
         }
         if (now >= next_status) {
@@ -543,6 +577,7 @@ esp_err_t io_start(void) {
     gpio_pullup_en(PIN_CPU_UART_RX); /* open RX idles high instead of picking up noise */
     haltz_decoder_init(&s_dec);
     kb_link_start(); /* HZI+ only; the original build does nothing here */
+    io_leds_init();  /* HZI+ only too */
 
     if (xTaskCreatePinnedToCore(link_task, "io_link", TASK_STACK, NULL, TASK_PRIO, NULL,
                                 TASK_CORE) != pdPASS) {

@@ -15,6 +15,7 @@
 #include "gpu.h"
 #include "gpu_render.h"
 #include "gpu_state.h"
+#include "haltz/leds_plus.h"
 #include "haltz/msgs.h"
 #include "sim.h"
 
@@ -27,6 +28,8 @@ static gpu_state_t s_pic;   /* the GPU's picture: every command so far */
 static gpu_state_t s_panel; /* the picture at the last PRESENT */
 static uint8_t s_backlight = 255, s_panel_backlight = 255;
 static uint32_t s_presents;  /* PRESENTs so far */
+static uint64_t s_tx_bytes;  /* what the link would have carried (frames with their overhead) */
+static haltz_leds_hold_t s_act; /* the GPU module's activity LEDs (haltz/leds_plus.h) */
 static uint32_t s_shown;     /* PRESENTs the panel has shown */
 static uint32_t s_rendered = 0xFFFFFFFFu;
 static int s_rendered_blink = -1;
@@ -68,6 +71,8 @@ haltz_err_t gpu_cmd(const haltz_gpu_cmd_t *cmd) {
         pthread_mutex_unlock(&s_lock);
         return err;
     }
+    s_tx_bytes += n + HALTZ_FRAME_OVERHEAD;
+    haltz_leds_hold_hit(&s_act, haltz_leds_gpu_kind(rx.type), sim_ms(), HALTZ_LEDS_HOLD_MS);
     if (rx.type == HALTZ_MSG_GPU_BACKLIGHT) {
         s_backlight = rx.u.backlight.level;
     } else {
@@ -91,6 +96,8 @@ uint16_t gpu_present(void) {
     memcpy(&s_panel, &s_pic, sizeof s_panel);
     s_panel_backlight = s_backlight;
     uint16_t id = (uint16_t)++s_presents;
+    s_tx_bytes += 2 + HALTZ_FRAME_OVERHEAD;
+    haltz_leds_hold_hit(&s_act, HALTZ_LEDS_GPU_PRESENT, sim_ms(), HALTZ_LEDS_HOLD_MS);
     pthread_mutex_unlock(&s_lock);
     return id;
 }
@@ -154,4 +161,25 @@ uint32_t sim_gpu_presents(void) {
     uint32_t n = s_presents;
     pthread_mutex_unlock(&s_lock);
     return n;
+}
+
+/* The link as the S3 driver would report it: always up, at 10 MHz. */
+void gpu_get_stats(gpu_stats_t *out) {
+    memset(out, 0, sizeof *out);
+    pthread_mutex_lock(&s_lock);
+    out->state = GPU_LINK_UP;
+    out->spi_hz = 10000000u;
+    out->peer_proto = HALTZ_PROTO_VERSION;
+    out->link_ups = 1;
+    out->presents = s_presents;
+    out->frames = s_shown;
+    out->tx_bytes = s_tx_bytes;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void sim_gpu_leds(uint8_t chips[HALTZ_LEDS_GPU_CHIPS]) {
+    pthread_mutex_lock(&s_lock);
+    chips[HALTZ_LEDS_GPU_RING] = 0; /* no receive ring here: every command is applied at once */
+    chips[HALTZ_LEDS_GPU_ACT] = haltz_leds_hold_bits(&s_act, sim_ms());
+    pthread_mutex_unlock(&s_lock);
 }

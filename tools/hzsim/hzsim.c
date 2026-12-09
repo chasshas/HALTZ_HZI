@@ -11,6 +11,8 @@
  *     -o FILE   save the screen as PNG when quitting
  *     -s FILE   keep the programs' save areas in FILE (SAVE_READ / SAVE_WRITE)
  *     -c N      CPU knob at start (0-255; 0-7 paused, 248-255 full speed, the default)
+ *     -a I[:R]  attract mode after I seconds without input, each demo for R seconds (default
+ *               20); off without -a. \001 in -k TEXT waits a second (input in attract mode).
  *
  * It runs the CPU firmware's own VM task (vm_task.c), system calls (vm_sys.c), console
  * (con_term.c), keyboard decoding (io_keys.c) and drawing / sound calls (gpu_cmds.c,
@@ -51,15 +53,18 @@
 #include "io.h"
 #include "io_keys.h"
 #include "launcher.h"
+#include "panel.h"
 #include "plus_config.h"
 #include "sim.h"
+#include "status_line.h"
 #include "vm_builtin.h"
 #include "vm_pace.h"
 #include "vm_task.h"
 
 #define SCREEN_W    HALTZ_GPU_SCREEN_W
 #define SCREEN_H    HALTZ_GPU_SCREEN_H
-#define BAR_H       16 /* status lines under the screen: LED, voices, knob, stick; CPU knob, panel */
+#define BAR_LINES   4  /* status lines under the screen (bar_draw) */
+#define BAR_H       (BAR_LINES * 8)
 #define KNOB_STEP   16 /* F5 / F6 */
 #define FRAME_US    16667
 #define AUDIO_RATE  48000
@@ -79,7 +84,7 @@ static const char *const k_help[] = {
     "mouse drag   thumbstick",
     "right click  stick button",
     "wheel        knob",
-    "F11 screenshot   F5/F6 CPU speed  F7 STEP",
+    "F11 shot   F5/F6 CPU speed   F7 STEP",
     "Monitor: C continue, N step, X exit",
 };
 
@@ -126,6 +131,9 @@ static int load_file(const char *path) {
 
 static void key_event(const io_key_event_t *ev, void *ctx) {
     (void)ctx;
+    if (ev->down && launcher_input()) {
+        return; /* it ended attract mode */
+    }
     if (launcher_menu_key(ev)) {
         return; /* MENU (the PC's Menu / Application key): back to the list */
     }
@@ -228,6 +236,11 @@ static void typed_keys_tick(const char *text, unsigned frame) {
         return;
     }
     while (text[pos] != '\0') {
+        if (text[pos] == 0x01) { /* wait a second */
+            pos++;
+            next_frame = frame + 60;
+            return;
+        }
         uint8_t usage;
         bool shift;
         if (!usage_for(text[pos++], &usage, &shift)) {
@@ -271,6 +284,8 @@ static void stdin_poll(void) {
     for (size_t i = 0; i < n; i++) {
         if (buf[i] == 'S') {
             sim_panel_step(); /* the STEP button */
+        } else if (launcher_input()) {
+            continue; /* it ended attract mode */
         } else if (vm_active()) {
             vm_console_key(buf[i]); /* h c n x d */
         } else {
@@ -292,8 +307,8 @@ static void bar_draw(int16_t sx, int16_t sy, uint8_t sbtn, uint8_t knob) {
     /* 38 columns: "   A  440 B    -  K128  X+1000 Y-1000*" (* = stick button) */
     snprintf(line, sizeof line, "   A%s B%s  K%3u  X%+5d Y%+5d%s", a, b, knob, sx, sy,
              sbtn ? "*" : "");
-    /* Second line: the CPU knob and the front panel's 8 LEDs (bit 7 on the left). */
-    char line2[64], rate[16], leds[9];
+    /* Second line: the CPU and bus knobs. */
+    char line2[64], rate[16];
     uint32_t ips = vm_pace_ips(s_cpu_knob);
     if (ips == 0) {
         snprintf(rate, sizeof rate, "paused");
@@ -302,17 +317,44 @@ static void bar_draw(int16_t sx, int16_t sy, uint8_t sbtn, uint8_t knob) {
     } else {
         snprintf(rate, sizeof rate, "%u/s", (unsigned)ips);
     }
-    uint8_t l = sim_panel_leds();
-    for (int i = 0; i < 8; i++) {
-        leds[i] = (l >> (7 - i)) & 1u ? '*' : '.';
+    snprintf(line2, sizeof line2, "   CPU %3u %-12s BUS %3u", s_cpu_knob, rate, panel_bus_knob());
+    /* Third and fourth: the module LEDs (haltz/leds_plus.h). PC and opcode are numbers, bit 15
+     * / 7 on the left; the GPU and I/O flags are in strip order, the first LED (QA) on the left. */
+    uint16_t pc;
+    uint8_t op, g[HALTZ_LEDS_GPU_CHIPS], io[HALTZ_LEDS_IO_CHIPS];
+    sim_panel_leds(&pc, &op);
+    sim_gpu_leds(g);
+    sim_io_leds(io);
+    char line3[64], line4[64];
+    int n = snprintf(line3, sizeof line3, "PC  ");
+    for (int i = 15; i >= 0; i--) {
+        line3[n++] = (pc >> i) & 1u ? '*' : '.';
     }
-    leds[8] = '\0';
-    snprintf(line2, sizeof line2, "   CPU %3u %-12s PANEL %s", s_cpu_knob, rate, leds);
-    const char *lines[2] = {line, line2};
-    for (int r = 0; r < 2; r++) {
+    n += snprintf(line3 + n, sizeof line3 - (size_t)n, " OP ");
+    for (int i = 7; i >= 0; i--) {
+        line3[n++] = (op >> i) & 1u ? '*' : '.';
+    }
+    line3[n] = '\0';
+    n = snprintf(line4, sizeof line4, "GPU ");
+    for (int c = 0; c < HALTZ_LEDS_GPU_CHIPS; c++) {
+        for (int i = 0; i < 8; i++) {
+            line4[n++] = (g[c] >> i) & 1u ? '*' : '.';
+        }
+    }
+    n += snprintf(line4 + n, sizeof line4 - (size_t)n, " IO ");
+    for (int c = 0; c < HALTZ_LEDS_IO_CHIPS; c++) {
+        for (int i = 0; i < 8; i++) {
+            line4[n++] = (io[c] >> i) & 1u ? '*' : '.';
+        }
+    }
+    line4[n] = '\0';
+    const char *lines[BAR_LINES] = {line, line2, line3, line4};
+    static const uint8_t colours[BAR_LINES] = {HALTZ_COLOR_LIGHT_GREY, HALTZ_COLOR_YELLOW,
+                                               HALTZ_COLOR_ORANGE, HALTZ_COLOR_GREEN};
+    for (int r = 0; r < BAR_LINES; r++) {
         for (int c = 0; c < HALTZ_GPU_TEXT_COLS; c++) {
             s_bar.text_ch[r][c] = c < (int)strlen(lines[r]) ? (uint8_t)lines[r][c] : ' ';
-            s_bar.text_fg[r][c] = r == 0 ? HALTZ_COLOR_LIGHT_GREY : HALTZ_COLOR_YELLOW;
+            s_bar.text_fg[r][c] = colours[r];
             s_bar.text_bg[r][c] = HALTZ_COLOR_BLACK;
         }
     }
@@ -421,7 +463,7 @@ static void audio_cb(void *user, Uint8 *stream, int len) {
 static void usage(void) {
     fprintf(stderr,
             "usage: hzsim [-z scale] [-m] [-H] [-k text] [-f frames] [-o shot.png] [-s saves] [-c knob] "
-            "[program.hzp]\n");
+            "[-a idle[:run]] [program.hzp]\n");
     exit(1);
 }
 
@@ -430,6 +472,7 @@ int main(int argc, char **argv) {
     bool mute = false;
     const char *keys = NULL, *shot = NULL, *file = NULL;
     long max_frames = 0;
+    int attract_idle = 0, attract_run = 20;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (strcmp(a, "-m") == 0) {
@@ -454,6 +497,11 @@ int main(int argc, char **argv) {
             }
             s_cpu_knob = (uint8_t)k;
             sim_panel_set_cpu_knob(s_cpu_knob);
+        } else if (strcmp(a, "-a") == 0 && i + 1 < argc) {
+            if (sscanf(argv[++i], "%d:%d", &attract_idle, &attract_run) < 1 || attract_idle < 1 ||
+                attract_run < 1) {
+                usage();
+            }
         } else if (strcmp(a, "-s") == 0 && i + 1 < argc) {
             sim_save_open(argv[++i]);
         } else if (a[0] == '-' || file != NULL) {
@@ -525,6 +573,10 @@ int main(int argc, char **argv) {
 
     launcher_init(HALTZ_PLUS ? "HZI+ SIMULATOR" : "HALTZ SIMULATOR", s_progs, s_nprogs, k_help,
                   sizeof k_help / sizeof k_help[0]);
+    static const char *const attract[] = {"CUBE3D", "PLAY", "BUSDEMO"};
+    launcher_set_attract(attract, sizeof attract / sizeof attract[0],
+                         (uint32_t)attract_idle * 1000u, (uint32_t)attract_run * 1000u);
+    launcher_tick(sim_ms());
     launcher_show();
     if (file_prog >= 0) {
         launcher_start((size_t)file_prog);
@@ -609,6 +661,7 @@ int main(int argc, char **argv) {
         }
         typed_keys_tick(keys, frame);
         stdin_poll();
+        launcher_tick(sim_ms());
 
         if (launcher_poll()) { /* the program ended */
             if (s_headless) {
@@ -621,6 +674,7 @@ int main(int argc, char **argv) {
         if (audio == 0) {
             sim_io_tick();
         }
+        status_line_tick(sim_ms());
 
         uint8_t backlight;
         bool changed = sim_gpu_frame(s_fb, &backlight);

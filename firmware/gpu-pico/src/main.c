@@ -35,6 +35,7 @@
 #include "gpu_3d.h"
 #include "gpu_render.h"
 #include "gpu_scenes.h"
+#include "gpu_leds.h"
 #include "gpu_speed.h"
 #include "gpu_state.h"
 #include "haltz/board_ids.h"
@@ -384,6 +385,7 @@ static void handle_frame(const haltz_frame_t *f) {
         send_nak(f->type, err);
         return;
     }
+    gpu_leds_hit(g_cmd.type); /* HZI+ module LEDs: which part of the picture changes */
     switch (g_cmd.type) {
     case HALTZ_MSG_GPU_PRESENT:
         g_job_present_id = g_cmd.u.present.id;
@@ -663,6 +665,7 @@ int main(void) {
 #if HALTZ_PLUS
     knob_init();
 #endif
+    gpu_leds_init();
     haltz_decoder_init(&g_dec);
     send_hello(); /* waits in the send queue until the S3 clocks it out */
     link_set_ready(true);
@@ -675,6 +678,7 @@ int main(void) {
             job_done(us);
         }
         speed_poll();
+        gpu_leds_poll(HALTZ_GPU_RX_RING - link_rx_free(), HALTZ_GPU_RX_RING, link_busy(), g_held);
         if (!g_job_busy && !g_held) {
             process_link();
         }

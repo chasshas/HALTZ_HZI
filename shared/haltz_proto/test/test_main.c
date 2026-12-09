@@ -11,6 +11,7 @@
 #include "haltz/io.h"
 #include "haltz/io_msgs.h"
 #include "haltz/kbd.h"
+#include "haltz/leds_plus.h"
 #include "haltz/msgs.h"
 #include "haltz/packet.h"
 #include "haltz/proto.h"
@@ -1638,6 +1639,61 @@ static void test_kbd_msgs(void) {
     CHECK(haltz_io_keys_unpack(&k2, kp, n) == HALTZ_OK && k2.count == 2 && k2.usages[1] == 0x48);
 }
 
+static void test_leds_plus(void) {
+    /* shift order: the farthest chip first */
+    const uint8_t chips[3] = {0x11, 0x22, 0x33};
+    uint8_t o[3] = {0};
+    haltz_leds_shift_order(chips, 3, o);
+    CHECK(o[0] == 0x33 && o[1] == 0x22 && o[2] == 0x11);
+    /* a model of a 595 chain: 24 bits MSB first land where they belong */
+    uint32_t chain = 0; /* bit 8*k+i = chip k, QA+i */
+    for (int b = 0; b < 3; b++) {
+        for (int i = 7; i >= 0; i--) {
+            uint32_t ser = (o[b] >> i) & 1u;
+            /* each clock: chip k's QH moves to chip k+1's QA, everything up one */
+            uint32_t next = 0;
+            for (int k = 0; k < 3; k++) {
+                uint32_t byte = (chain >> (8 * k)) & 0xFFu;
+                uint32_t in = k == 0 ? ser : ((chain >> (8 * (k - 1) + 7)) & 1u);
+                byte = ((byte << 1) | in) & 0xFFu;
+                next |= byte << (8 * k);
+            }
+            chain = next;
+        }
+    }
+    CHECK((chain & 0xFF) == 0x11 && ((chain >> 8) & 0xFF) == 0x22 && ((chain >> 16) & 0xFF) == 0x33);
+
+    CHECK(haltz_leds_bar(0, 100) == 0x00 && haltz_leds_bar(1, 100) == 0x01);
+    CHECK(haltz_leds_bar(50, 100) == 0x0F && haltz_leds_bar(51, 100) == 0x1F);
+    CHECK(haltz_leds_bar(99, 100) == 0xFF && haltz_leds_bar(100, 100) == 0xFF);
+    CHECK(haltz_leds_bar(200, 100) == 0xFF && haltz_leds_bar(5, 0) == 0x00);
+
+    CHECK(haltz_leds_gpu_kind(HALTZ_MSG_GPU_PRESENT) == HALTZ_LEDS_GPU_PRESENT);
+    CHECK(haltz_leds_gpu_kind(HALTZ_MSG_GPU_TEXT_PUT) == HALTZ_LEDS_GPU_TEXT);
+    CHECK(haltz_leds_gpu_kind(HALTZ_MSG_GPU_TILE_PUT) == HALTZ_LEDS_GPU_TILE);
+    CHECK(haltz_leds_gpu_kind(HALTZ_MSG_GPU_SPRITE_SET) == HALTZ_LEDS_GPU_SPRITE);
+    CHECK(haltz_leds_gpu_kind(HALTZ_MSG_GPU_BMP_LINE) == HALTZ_LEDS_GPU_BITMAP);
+    CHECK(haltz_leds_gpu_kind(HALTZ_MSG_GPU_3D_OBJECT) == HALTZ_LEDS_GPU_3D);
+    CHECK(haltz_leds_gpu_kind(HALTZ_MSG_GPU_STATUS_REQ) == 0 && haltz_leds_gpu_kind(0x01) == 0);
+
+    CHECK(haltz_leds_stick(0, 0, 0) == 0);
+    CHECK(haltz_leds_stick(0, 1000, 0) == HALTZ_LEDS_IO_UP);
+    CHECK(haltz_leds_stick(-1000, -1000, 1) ==
+          (HALTZ_LEDS_IO_LEFT | HALTZ_LEDS_IO_DOWN | HALTZ_LEDS_IO_BUTTON));
+    CHECK(haltz_leds_stick(400, 0, 0) == 0 && haltz_leds_stick(401, 0, 0) == HALTZ_LEDS_IO_RIGHT);
+
+    haltz_leds_hold_t h = {0};
+    haltz_leds_hold_hit(&h, 0x05, 1000, 80);
+    CHECK(haltz_leds_hold_bits(&h, 1000) == 0x05 && haltz_leds_hold_bits(&h, 1079) == 0x05);
+    haltz_leds_hold_hit(&h, 0x01, 1050, 80);
+    CHECK(haltz_leds_hold_bits(&h, 1080) == 0x01 && haltz_leds_hold_bits(&h, 1130) == 0x00);
+    haltz_leds_hold_hit(&h, 0x80, 0xFFFFFFF0u, 80); /* across the wrap */
+    CHECK(haltz_leds_hold_bits(&h, 0x10) == 0x80 && haltz_leds_hold_bits(&h, 0x40) == 0x00);
+    /* sticky flags fit next to IO_SEEN */
+    CHECK((HALTZ_KBD_STATUS_IO_SEEN & (HALTZ_KBD_STATUS_STICKY_SHIFT | HALTZ_KBD_STATUS_STICKY_CTRL |
+                                        HALTZ_KBD_STATUS_STICKY_FN)) == 0);
+}
+
 int main(void) {
     struct {
         const char *name;
@@ -1651,6 +1707,7 @@ int main(void) {
         {"SPEED message (protocol v5)", test_speed_msg},
         {"knob curve", test_knob_curve},
         {"keyboard link messages (HZI+)", test_kbd_msgs},
+        {"module LEDs through 595 chains (HZI+)", test_leds_plus},
         {"encode then decode", test_encode_then_decode},
         {"decoder resync after garbage", test_resync_after_garbage},
         {"bad CRC rejected", test_bad_crc_rejected},

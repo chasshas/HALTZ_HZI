@@ -102,7 +102,7 @@ def run(hzrun, image, *args):
 
 def test_examples(hzrun):
     with tempfile.TemporaryDirectory() as d:
-        for name in ("hello", "echo", "spin", "play", "cube3d"):
+        for name in ("hello", "echo", "spin", "play", "cube3d", "busdemo"):
             check(hzasm.main([str(EXAMPLES / f"{name}.s"), "-o", f"{d}/{name}.hzp"]) == 0,
                   f"{name}.s assembles")
         r = run(hzrun, f"{d}/hello.hzp")
@@ -124,6 +124,13 @@ def test_examples(hzrun):
         r = run(hzrun, f"{d}/cube3d.hzp", "-k", "\x1b", "-n", "200000")
         check(r.returncode == 0 and r.stdout.startswith("CUBE3D") and "refused" not in r.stdout,
               f"cube3d: {r.stdout!r}")
+        # BUSDEMO echoes the keys, types by itself when nobody does, and ends on Esc.
+        r = run(hzrun, f"{d}/busdemo.hzp", "-k", "hi\x1b", "-n", "100000")
+        check(r.returncode == 0 and r.stdout.startswith("BUS DEMO") and r.stdout.endswith("hi"),
+              f"busdemo keys: {r.stdout[-40:]!r}")
+        r = run(hzrun, f"{d}/busdemo.hzp", "-n", "30000")
+        check(r.returncode == 4 and "HZI+ HALTZ HZI+" in r.stdout,
+              f"busdemo types by itself: {r.stdout[-40:]!r}")
         # The instruction limit stops a program.
         r = run(hzrun, f"{d}/echo.hzp", "-n", "50")
         check(r.returncode == 4, "-n stops the run (status 4)")

@@ -30,6 +30,10 @@
 #define PIN_KBD_UART_RX 13 /* from the keyboard's TX (its GP0) */
 #define PIN_KBD_UART_TX 4  /* to the keyboard's RX (its GP1) */
 #define PIN_KBD_RESET   27 /* open-drain, to the keyboard Pico's RUN */
+/* HZI+: the module LEDs, two 74HC595s in a chain (io_leds.h, haltz/leds_plus.h) */
+#define PIN_LEDS_SER   14 /* 595 #0 SER (data) */
+#define PIN_LEDS_SRCLK 22 /* SRCLK of both (shift clock) */
+#define PIN_LEDS_RCLK  23 /* RCLK of both (latch) */
 
 /* ---- RGB LED module (resistors on board, common cathode: HIGH = on) ---- */
 #define PIN_LED_R 18

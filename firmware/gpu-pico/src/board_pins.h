@@ -76,6 +76,12 @@
 #define PIN_SPEED_KNOB 28 /* ADC input 2: knob wiper; ends on 3V3(OUT) and AGND */
 #define ADC_SPEED_KNOB 2
 
+/* ---- HZI+: the module LEDs, two 74HC595s (gpu_leds.h), same pins in both wirings. GP27 was
+ * the optional HDMI hot-plug input: HZI+ uses it here instead. ---- */
+#define PIN_LEDS_SER   2  /* 595 #0 SER (data) */
+#define PIN_LEDS_SRCLK 3  /* SRCLK of both (shift clock) */
+#define PIN_LEDS_RCLK  27 /* RCLK of both (latch) */
+
 /* ---- stdio on UART0 to the debug probe ---- */
 #define PIN_STDIO_UART_TX 0 /* UART0 TX -> probe RX */
 #define PIN_STDIO_UART_RX 1 /* UART0 RX <- probe TX */

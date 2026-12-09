@@ -37,6 +37,8 @@ add_executable(hzsim
     ${CPU}/src/io_keys.c
     ${CPU}/src/launcher.c
     ${CPU}/src/vm_pace.c
+    ${CPU}/src/status_fmt.c
+    ${CPU}/src/status_line.c
     # GPU firmware: picture state and renderer
     ${GPU}/src/gpu_state.c
     ${GPU}/src/gpu_render.c

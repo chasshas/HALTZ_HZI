@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "haltz/io.h"
+#include "haltz/kbd.h"
 
 static const uint8_t k_base[KBD_ROWS][KBD_COLS] = {
     {0x1E, 0x1F, 0x20, HALTZ_KEY_UP, 0x04, 0x05, 0x06, 0x07, 0x14, 0x15, 0x16, 0x17},
@@ -175,4 +176,12 @@ bool kbd_scan(kbd_t *k, const kbd_raw_t *raw) {
                    memcmp(rep.usages, k->report.usages, rep.count) != 0;
     k->report = rep;
     return changed;
+}
+
+uint8_t kbd_sticky_flags(const kbd_t *k) {
+    uint8_t f = 0;
+    f |= (k->oneshot & (1u << KBD_SHIFT)) ? HALTZ_KBD_STATUS_STICKY_SHIFT : 0;
+    f |= (k->oneshot & (1u << KBD_CTRL)) ? HALTZ_KBD_STATUS_STICKY_CTRL : 0;
+    f |= (k->oneshot & (1u << KBD_FN)) ? HALTZ_KBD_STATUS_STICKY_FN : 0;
+    return f;
 }

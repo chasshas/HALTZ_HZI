@@ -69,9 +69,9 @@ Built 2026-12-09 (runs in hzsim; not yet run on the board).
 ## 3. Modules
 | Module | Board | On the module |
 |---|---|---|
-| CPU | ESP32-S3 | power button, CPU speed knob, bus speed knob, front panel (8 LEDs), STEP button, RUN/HALT LED |
-| GPU | Pico 2 W #1 | TFT, HDMI out, GPU speed knob |
-| I/O | ESP32 DevKit V1 | thumbstick, knob (stays a program input), RGB LED, two buzzers, I/O speed knob |
+| CPU | ESP32-S3 | power button, CPU speed knob, bus speed knob, front panel (24 LEDs: PC and opcode), STEP button, RUN/HALT LED |
+| GPU | Pico 2 W #1 | TFT, HDMI out, GPU speed knob, 16 LEDs (receive ring, activity) |
+| I/O | ESP32 DevKit V1 | thumbstick, knob (stays a program input), RGB LED, two buzzers, I/O speed knob, 16 LEDs (inputs, sound, links, sticky keys) |
 | Keyboard | Pico 2 W #2 | three key pads, loose keys, scan speed knob |
 - Each module sits on its own base plate with a printed label. Links between modules are cables
   with keyed connectors; every cable carries GND (wiring-v1 rule 2 still holds: all grounds joined).
@@ -160,7 +160,7 @@ All boards turn knob positions into speeds with one function, `haltz_knob_curve(
 Built (2026-12-09), plus builds only (the original builds don't read the knob pins):
 | Board | Code | PC test |
 |---|---|---|
-| S3 | `vm_pace.c` (VM pacing), `panel.c` (knobs on GPIO1/2, 8 LEDs, STEP on GPIO41), `vm_task.c` | `cpu_pace_tests`, hzsim (`-c N`, F5/F6, F7) |
+| S3 | `vm_pace.c` (VM pacing), `panel.c` (knobs on GPIO1/2, 24 LEDs on a 595 chain, STEP on GPIO41), `vm_task.c` | `cpu_pace_tests`, hzsim (`-c N`, F5/F6, F7) |
 | S3 | `gpu.c`: deadlines + the GPU's interval_ms; `gpu.c`, `io.c`: SPEED in the stats | |
 | Pico #1 | `gpu_speed.c` (cap, announce), `main.c` (knob on GP28, held PRESENT); CMake `-DHALTZ_PLUS=ON` | `gpu_speed_tests` |
 | I/O | `io_speed.c` (sample time, tempo), `io_link.c`, `io_fx.c` (slowed clock), `io_input.c` (knob on GPIO39); env `esp32dev_plus` | `io_speed_tests` |
@@ -214,19 +214,43 @@ What a visitor sees:
    full-speed deadlines), the S3 prints a version warning.
 
 ### Front panel (CPU module)
-- 8 LEDs show the low byte of the VM's PC: every slice when the CPU knob slows the VM, every
-  20 ms at full speed. **Built** (opcode as an option: not yet).
+- 24 LEDs through three 74HC595s (decided 2026-12-09, open question 3: both): the VM's whole
+  PC (16) and the opcode at it (8), every slice when the CPU knob slows the VM, every 20 ms at
+  full speed. **Built** (`panel_show()`, hzsim shows them under the screen).
 - STEP button: with the CPU knob at "paused", each press runs one instruction. **Built.** (Presses
   while not paused are dropped.) RUN/HALT LED: green running, red halted (the S3 board's RGB LED;
   not yet).
+
+### Module LEDs (all modules)
+Decided 2026-12-09: LEDs are plentiful (about 200 on hand), so every module shows what goes
+on inside it. A signal on a wire gets its LED on the wire (link bars, buzzers, keys); a value
+inside a chip goes out through a 74HC595 chain on three pins. **Built**: the bit meanings in
+`haltz/leds_plus.h` (one place for firmware, hzsim and labels, PC test `module LEDs` in
+`haltz_proto_tests`); S3 `panel.c`, GPU `gpu_leds.c`, I/O `io_leds.c` + `io_link.c`
+(plus builds only); hzsim draws all of them. The keyboard's sticky Shift / Ctrl / Fn travel in
+KB_STATUS's flags (bits 1-3, sent at once on a change) to the I/O module's LEDs: no length change.
+Wiring, chips and the bit table: wiring-plus-v1.md "Module LEDs".
 
 ## 6. More for the exhibition
 In order of value:
 1. **Runs unattended.** Power on -> launcher. No input for 2 minutes -> attract mode: the demo
    programs take turns (CUBE3D, PLAY, BUS DEMO), any key returns to the launcher. Link recovery is
-   already automatic.
+   already automatic. **Built** (`launcher.c`: `launcher_set_attract()`, `launcher_tick()`,
+   `launcher_input()`; each demo 20 s; any key, console character or stick button ends it and
+   is used up; hzsim `-a IDLE[:RUN]`, test in test_hzsim.py).
 2. **Status line** on the screen's bottom row: every module's speed and messages per second
    (from the counters the GPU and I/O boards already send). Turning a knob changes the numbers.
+   **Built** (`status_fmt.c` text, PC test `cpu_status_tests`; `status_line.c` measures every
+   second). It is always on the launcher's list (the help lines moved up a row). Over a running
+   program it shows only while a module is slowed (and 5 s after), or in attract mode: the VM
+   task draws it between slices (`vm_set_status_line()`), keeps the covered cells and puts them
+   back, and presents it itself if the program shows no frame for a second (paused CPU).
+   Pages every 4 s: speeds (`CPU 1.2k/s GPU 60fps I/O 50/s BUS fast`), traffic (bytes and
+   messages per second), and in attract mode "DEMO - press any key to choose". Known limit: a
+   console program that scrolls moves the line up with its text until the next refresh.
+   **BUS DEMO** is built too (`tools/vm-examples/busdemo.s`, built-in program 6): one key, one
+   character (TEXT_PUT + PRESENT), one 40 ms beep; nobody typing for 3 s, it types "HZI+ HALTZ"
+   itself, one character a second.
 3. **HDMI to a big monitor.** The firmware is written (gpu-hdmi-3d-v1.md) but has not run on the
    board yet, and it needs the seven-wire move to wiring 2. Do this bring-up well before the show.
 4. **Signage**: a printed block diagram of the modules and links, with the LED names. Attract mode
@@ -255,5 +279,5 @@ Each step is tested on the PC first (hzsim, PC tests), then on the boards.
 
 ## 9. Open questions
 1. (Answered: the keyboard board is Pico 2 W #2.)
-2. Bus knob as its own knob (recommended), or the CPU knob doing both?
-3. Front panel: PC low byte (default) or opcode?
+2. (Answered 2026-12-09: the bus knob is a knob of its own, GPIO2.)
+3. (Answered 2026-12-09: both, PC and opcode, through 595s.)

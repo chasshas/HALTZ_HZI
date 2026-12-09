@@ -8,6 +8,7 @@
 #   ./build-cpu-test/cpu_io_tests
 #   ./build-cpu-test/cpu_cart_tests    (MIFARE and cartridges against a simulated card)
 #   ./build-cpu-test/cpu_pace_tests    (the CPU knob's pacing of the VM, HZI+)
+#   ./build-cpu-test/cpu_status_tests  (the text of the status line, HZI+)
 cmake_minimum_required(VERSION 3.13)
 project(haltz_cpu_tests C)
 
@@ -44,7 +45,12 @@ add_executable(cpu_pace_tests
     test_pace.c
     ../src/vm_pace.c)
 
-foreach(t cpu_gpu_tests cpu_con_tests cpu_demo_tests cpu_io_tests cpu_cart_tests cpu_pace_tests)
+add_executable(cpu_status_tests
+    test_status.c
+    ../src/status_fmt.c)
+
+foreach(t cpu_gpu_tests cpu_con_tests cpu_demo_tests cpu_io_tests cpu_cart_tests cpu_pace_tests
+          cpu_status_tests)
   target_include_directories(${t} PRIVATE ../src)
   target_link_libraries(${t} haltz_proto)
   if(NOT APPLE AND NOT WIN32)

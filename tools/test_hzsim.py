@@ -7,7 +7,7 @@ The example programs are assembled with hzasm.py, run in the simulator with type
 console keys, and the saved screens are checked: text where the program printed it, the
 sprite where PLAY puts it, the monitor's rows when the program is halted. This runs the
 firmware's VM task, system calls, console and drawing calls with the GPU's renderer.
-Standard library only. Takes about 15 seconds (the simulator runs in real time).
+Standard library only. Takes about 40 seconds (the simulator runs in real time).
 """
 import pathlib
 import re
@@ -171,6 +171,39 @@ def main():
         check(code == 0 and "PLAY ended" in out, f"MENU ends PLAY ({code})\n{out}")
         rows = read_png(shot)
         check(text_row_lit(rows, 1) > 50 and text_row_lit(rows, 3) > 50, "the list is back")
+
+        print("Status line (status_line.c): on the list, and over a slowed program only")
+        shot = tmp / "status.png"
+        code, out = run(sim, ["-f", "150", "-o", str(shot)], "")
+        rows = read_png(shot)
+        check(text_row_lit(rows, 29) > 1000, "status row at the bottom of the list")
+        shot = tmp / "status-slow.png"
+        code, out = run(sim, ["-f", "200", "-c", "150", "-o", str(shot), str(images["play"])], "")
+        rows = read_png(shot)
+        check(text_row_lit(rows, 29) > 1000, "status row over PLAY at CPU knob 150")
+        shot = tmp / "status-full.png"
+        code, out = run(sim, ["-f", "200", "-o", str(shot), str(images["play"])], "")
+        rows = read_png(shot)
+        check(text_row_lit(rows, 29) == 0, "no status row over PLAY at full speed")
+
+        print("Attract mode: the demos take turns, any key brings the list back")
+        code, out = run(sim, ["-f", "450", "-a", "1:2"], "")
+        turns = re.findall(r"attract mode, (\w+)", out)
+        check(turns[:3] == ["CUBE3D", "PLAY", "BUSDEMO"], f"demos in turn: {turns}\n{out}")
+        shot = tmp / "attract-key.png"
+        code, out = run(sim, ["-f", "290", "-a", "2:30", "-k", "\x01\x01\x01x", "-o", str(shot)], "")
+        check("attract mode, CUBE3D" in out and "attract mode ended" in out
+              and "CUBE3D ended" in out, f"a key ends attract mode\n{out}")
+        rows = read_png(shot)
+        check(text_row_lit(rows, 1) > 50 and text_row_lit(rows, 3) > 50, "the list is back")
+        check(out.count("attract mode, ") == 1, f"the key isn't passed on, idle starts again\n{out}")
+
+        print("BUSDEMO: one character per key")
+        shot = tmp / "busdemo.png"
+        code, out = run(sim, ["-f", "200", "-k", "6\x01hi", "-o", str(shot)], "")
+        check("BUSDEMO started" in out, f"key 6 starts BUSDEMO\n{out}")
+        rows = read_png(shot)
+        check(text_row_lit(rows, 0) > 50 and text_row_lit(rows, 7, 2) > 0, "heading and typed text")
 
         print("Errors: a file that isn't a program image")
         bad = tmp / "bad.hzp"

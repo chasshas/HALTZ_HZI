@@ -19,6 +19,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 #include "board_pins.h"
@@ -38,6 +39,7 @@
 #define BOOT_DEBOUNCE_MS 50
 #define PACED_WAIT_MAX_MS 10 /* slowed by the CPU knob: look at commands this often */
 #define PANEL_EVERY_US   20000 /* front panel update at full speed */
+#define STATUS_PRESENT_US 1000000 /* status line: present it if the program hasn't for this long */
 
 /* Monitor overlay: the bottom rows of the screen. */
 #define MON_ROW  24
@@ -82,6 +84,18 @@ static uint8_t s_mon_ch[MON_ROWS * HALTZ_GPU_TEXT_COLS], s_mon_fg[sizeof s_mon_c
     s_mon_bg[sizeof s_mon_ch];
 static uint8_t s_mon_layers;
 static bool s_mon_shown;
+
+/* HZI+ status line (vm_set_status_line): the text under s_status_lock, what it covered. */
+#define STATUS_ROW (HALTZ_GPU_TEXT_ROWS - 1)
+static SemaphoreHandle_t s_status_lock;
+static char s_status_text[HALTZ_GPU_TEXT_COLS + 1];
+static uint32_t s_status_seq, s_status_drawn;
+static bool s_status_shown;
+static uint8_t s_status_ch[HALTZ_GPU_TEXT_COLS], s_status_fg[HALTZ_GPU_TEXT_COLS],
+    s_status_bg[HALTZ_GPU_TEXT_COLS];
+static uint8_t s_status_layers;
+static uint32_t s_status_frames;     /* s_host.frames when the line was last presented */
+static int64_t s_status_present_us;
 
 static int64_t now_us(void) {
     return esp_timer_get_time();
@@ -205,6 +219,79 @@ static void mon_hide(void) {
     gpu_present();
 }
 
+/* ---- HZI+ status line -------------------------------------------------------------------- */
+
+/* Put back row cells in runs of one colour pair. */
+static void put_back_row(uint8_t row, const uint8_t *ch, const uint8_t *fg, const uint8_t *bg) {
+    int start = 0;
+    for (int c = 1; c <= HALTZ_GPU_TEXT_COLS; c++) {
+        if (c == HALTZ_GPU_TEXT_COLS || fg[c] != fg[start] || bg[c] != bg[start]) {
+            gpu_text_put((uint8_t)start, row, fg[start], bg[start], &ch[start],
+                         (size_t)(c - start));
+            start = c;
+        }
+    }
+}
+
+/* Between slices while RUNNING: draw a new text, or give the row back. */
+static void status_tick(void) {
+    if (s_status_lock == NULL) {
+        return;
+    }
+    char text[HALTZ_GPU_TEXT_COLS + 1];
+    xSemaphoreTake(s_status_lock, portMAX_DELAY);
+    uint32_t seq = s_status_seq;
+    memcpy(text, s_status_text, sizeof text);
+    xSemaphoreGive(s_status_lock);
+    int64_t t = now_us();
+    bool changed = seq != s_status_drawn;
+    s_status_drawn = seq;
+    if (changed) {
+        if (text[0] != '\0') {
+            if (!s_status_shown) {
+                gpu_read_text(STATUS_ROW, 1, s_status_ch, s_status_fg, s_status_bg);
+                s_status_layers = gpu_read_layers();
+                gpu_layers(s_status_layers | HALTZ_GPU_LAYER_TEXT);
+                s_status_shown = true;
+            }
+            mon_row(STATUS_ROW, HALTZ_COLOR_BLACK, HALTZ_COLOR_LIGHT_GREY, "%s", text);
+        } else if (s_status_shown) {
+            put_back_row(STATUS_ROW, s_status_ch, s_status_fg, s_status_bg);
+            gpu_layers(s_status_layers);
+            s_status_shown = false;
+        } else {
+            return;
+        }
+    }
+    /* The program shows the row with its next frame; a slowed or paused one may not have one
+     * for a long time. */
+    if ((changed || s_status_shown) && s_host.frames == s_status_frames &&
+        t - s_status_present_us >= STATUS_PRESENT_US) {
+        con_term_flush(&s_host.con);
+        gpu_present();
+        s_status_present_us = t;
+    }
+    if (s_host.frames != s_status_frames) {
+        s_status_frames = s_host.frames;
+        s_status_present_us = t;
+    }
+}
+
+void vm_set_status_line(const char *text) {
+    if (s_status_lock == NULL) {
+        return;
+    }
+    if (text == NULL) {
+        text = "";
+    }
+    xSemaphoreTake(s_status_lock, portMAX_DELAY);
+    if (strncmp(text, s_status_text, HALTZ_GPU_TEXT_COLS) != 0) {
+        snprintf(s_status_text, sizeof s_status_text, "%s", text);
+        s_status_seq++;
+    }
+    xSemaphoreGive(s_status_lock);
+}
+
 /* ---- program life ------------------------------------------------------------------------ */
 
 static void enter_running(void) {
@@ -245,6 +332,10 @@ static void begin(const uint8_t *image, size_t len, const mifare_card_t *card) {
     }
     s_run_us = 0;
     s_mon_shown = false;
+    s_status_shown = false;
+    s_status_drawn = s_status_seq - 1; /* draw it again on the new picture */
+    s_status_frames = 0;
+    s_status_present_us = now_us();
     gpu_init_picture(); /* the program starts on a clean screen */
     vm_host_console_init(&s_host);
     gpu_present();
@@ -275,6 +366,7 @@ static void finish(const char *how) {
     io_stop(HALTZ_IO_VOICES_ALL);
     io_volume(HALTZ_IO_VOICES_ALL, 255); /* the kernel's volumes back (vm-v1 section 6) */
     s_mon_shown = false;
+    s_status_shown = false; /* the picture goes back to the launcher */
     s_state = VM_IDLE;
     s_active = false; /* the caller takes the screen back now */
 }
@@ -327,7 +419,7 @@ static void handle_cmd(const vm_cmd_t *c) {
         break;
     case CMD_END:
         if (s_state != VM_IDLE) {
-            finish("ended from the monitor");
+            finish("ended by request");
         }
         break;
     default:
@@ -388,6 +480,7 @@ static void vm_task(void *arg) {
         }
         if (n == 0) {
             console_tick();
+            status_tick();
             TickType_t t = pdMS_TO_TICKS(wait_us / 1000u);
             TickType_t most = pdMS_TO_TICKS(PACED_WAIT_MAX_MS);
             s_idle_ticks = t < 1 ? 1 : (t > most ? most : t);
@@ -397,7 +490,7 @@ static void vm_task(void *arg) {
         haltz_vm_stop_t st = haltz_vm_run(&s_vm, n);
         int64_t t = now_us();
         if (ips != VM_PACE_FULL || t - s_panel_us >= PANEL_EVERY_US) {
-            panel_leds((uint8_t)s_vm.pc); /* the front panel: PC, low byte */
+            panel_show(s_vm.pc, s_mem[s_vm.pc]); /* the front panel: PC and the next opcode */
             s_panel_us = t;
         }
         handle_stop(st, false);
@@ -405,6 +498,7 @@ static void vm_task(void *arg) {
             continue;
         }
         console_tick();
+        status_tick();
         if (st == HALTZ_VM_YIELD) {
             s_busy_since_us = now_us(); /* the system call waited: idle got its time */
         } else if (now_us() - s_busy_since_us > IDLE_YIELD_MS * 1000) {
@@ -431,7 +525,8 @@ esp_err_t vm_start(void) {
     s_mem = heap_caps_malloc(HALTZ_VM_MEM_SIZE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     s_cmds = xQueueCreate(8, sizeof(vm_cmd_t));
     s_host.keys = xQueueCreate(VM_KEY_QUEUE, sizeof(io_key_event_t));
-    if (s_mem == NULL || s_cmds == NULL || s_host.keys == NULL) {
+    s_status_lock = xSemaphoreCreateMutex();
+    if (s_mem == NULL || s_cmds == NULL || s_host.keys == NULL || s_status_lock == NULL) {
         return ESP_ERR_NO_MEM;
     }
     haltz_vm_init(&s_vm, s_mem, vm_sys_call, &s_host);

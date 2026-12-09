@@ -34,6 +34,11 @@ extern "C" {
 
 /* KB_STATUS flags */
 #define HALTZ_KBD_STATUS_IO_SEEN 0x01u /* the I/O board's HELLO came */
+/* Sticky modifiers tapped and waiting for the next key (shown on the I/O module's LEDs). A
+ * change is sent at once, not only every 250 ms. */
+#define HALTZ_KBD_STATUS_STICKY_SHIFT 0x02u
+#define HALTZ_KBD_STATUS_STICKY_CTRL  0x04u
+#define HALTZ_KBD_STATUS_STICKY_FN    0x08u
 
 typedef struct {
     uint32_t uptime_ms;    /* going backwards = the keyboard rebooted */

@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "haltz/leds_plus.h"
 #include "haltz/msgs.h"
 #include "io.h"
 #include "ledfx.h"
@@ -26,6 +27,9 @@ static io_input_t s_in;
 static uint32_t s_seq_ms;     /* sim_io_tick: time the sequencer has reached */
 static uint32_t s_audio_frac; /* sim_io_audio: samples into the current millisecond */
 static double s_phase[HALTZ_IO_VOICES];
+static uint32_t s_tx_frames, s_rx_frames; /* what the link would have carried */
+static uint64_t s_tx_bytes;
+static haltz_leds_hold_t s_hold; /* knob turning (haltz/leds_plus.h) */
 
 void sim_io_init(void) {
     seq_init(&s_seq);
@@ -80,6 +84,8 @@ haltz_err_t io_cmd(const haltz_io_cmd_t *cmd) {
     }
     static haltz_io_cmd_t rx; /* under s_lock */
     pthread_mutex_lock(&s_lock);
+    s_tx_frames++;
+    s_tx_bytes += n + HALTZ_FRAME_OVERHEAD;
     err = haltz_io_cmd_unpack(&rx, cmd->type, p, n);
     if (err == HALTZ_OK) {
         err = fx_apply(&rx);
@@ -101,11 +107,15 @@ void io_get_input(io_input_t *out) {
 void sim_io_set_keys(const haltz_io_keys_t *keys) {
     pthread_mutex_lock(&s_lock);
     s_in.keys = *keys;
+    s_rx_frames++; /* IO_KEYS */
     pthread_mutex_unlock(&s_lock);
 }
 
 void sim_io_set_stick(int16_t x, int16_t y, uint8_t buttons) {
     pthread_mutex_lock(&s_lock);
+    if (x != s_in.stick.x || y != s_in.stick.y || buttons != s_in.stick.buttons) {
+        s_rx_frames++; /* IO_STICK */
+    }
     s_in.stick.x = x;
     s_in.stick.y = y;
     s_in.stick.buttons = buttons;
@@ -114,6 +124,10 @@ void sim_io_set_stick(int16_t x, int16_t y, uint8_t buttons) {
 
 void sim_io_set_knob(uint8_t value) {
     pthread_mutex_lock(&s_lock);
+    if (value != s_in.knob) {
+        s_rx_frames++; /* IO_KNOB */
+        haltz_leds_hold_hit(&s_hold, HALTZ_LEDS_IO_KNOB, sim_ms(), 250);
+    }
     s_in.knob = value;
     pthread_mutex_unlock(&s_lock);
 }
@@ -174,4 +188,37 @@ void sim_io_audio(int16_t *out, int n, int rate) {
         out[i] = (int16_t)(sample * 9000.0);
     }
     pthread_mutex_unlock(&s_lock);
+}
+
+/* The link as the S3 driver would report it: always up; the board's IO_STATUS every 250 ms. */
+void io_get_stats(io_stats_t *out) {
+    memset(out, 0, sizeof *out);
+    pthread_mutex_lock(&s_lock);
+    out->state = IO_LINK_UP;
+    out->peer_proto = HALTZ_PROTO_VERSION;
+    out->link_ups = 1;
+    out->rx_frames = s_rx_frames + sim_ms() / 250u;
+    out->tx_frames = s_tx_frames;
+    out->tx_bytes = s_tx_bytes;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void sim_io_leds(uint8_t chips[HALTZ_LEDS_IO_CHIPS]) {
+    uint16_t hz[2];
+    sim_io_voices(hz);
+    pthread_mutex_lock(&s_lock);
+    uint8_t in = haltz_leds_stick(s_in.stick.x, s_in.stick.y, s_in.stick.buttons);
+    in |= haltz_leds_hold_bits(&s_hold, sim_ms());
+    if (s_in.keys.count > 0) {
+        in |= HALTZ_LEDS_IO_KEY;
+    }
+    if (s_in.devices != 0) {
+        in |= HALTZ_LEDS_IO_BT;
+    }
+    pthread_mutex_unlock(&s_lock);
+    uint8_t out = HALTZ_LEDS_IO_CPU; /* the link is always up here; no matrix keyboard */
+    out |= hz[0] ? HALTZ_LEDS_IO_VOICE_A : 0;
+    out |= hz[1] ? HALTZ_LEDS_IO_VOICE_B : 0;
+    chips[HALTZ_LEDS_IO_IN] = in;
+    chips[HALTZ_LEDS_IO_OUT] = out;
 }

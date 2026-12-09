@@ -32,8 +32,11 @@
 #define PIN_PANEL_CPU_KNOB 1  /* ADC1 channel 0: CPU speed knob wiper */
 #define PIN_PANEL_BUS_KNOB 2  /* ADC1 channel 1: bus speed knob wiper */
 #define PIN_PANEL_STEP     41 /* STEP button to GND, internal pull-up */
-/* Front panel LEDs, bit 0 first (circuit A: pin -> 1 k -> LED -> GND) */
-#define PIN_PANEL_LEDS {4, 5, 6, 7, 15, 47, 39, 40}
+/* Front panel LEDs: three 74HC595s in a chain (PC low, PC high, opcode; haltz/leds_plus.h).
+ * Each output -> 1 k -> LED -> GND. OE to GND, MR to 3V3. */
+#define PIN_PANEL_SER   4 /* 595 #0 SER (data) */
+#define PIN_PANEL_SRCLK 5 /* SRCLK of all three (shift clock) */
+#define PIN_PANEL_RCLK  6 /* RCLK of all three (latch) */
 
 /* ---- Buttons ---- */
 #define PIN_POWER_BUTTON 16 /* pull-up, active low; RTC GPIO, wakes from deep sleep */
@@ -49,7 +52,8 @@
  *   45, 46     strapping (VDD_SPI voltage, boot mode / ROM log)
  *   38 or 48   on-board RGB LED, depending on DevKitC-1 board revision
  *
- * Spare, free for later: 1, 2, 47, 39-42 (39-42 are JTAG, free while debugging over USB).
+ * Spare, free for later: 7, 15, 47, 39, 40, 42 (HZI+: 1, 2 are the knobs, 41 STEP;
+ * 39-42 are JTAG, free while debugging over USB).
  * UART2 is free.
  */
 

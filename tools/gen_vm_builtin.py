@@ -18,15 +18,17 @@ import hzasm  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "firmware" / "cpu-s3" / "src" / "vm_builtin.c"
 # Bring-up keys 1, 2, 3 ... start them in this order; the launcher lists them in this order.
-# Each: the source and a one-line description for the launcher (up to 38 characters).
+# Each: the source and a one-line description for the launcher (up to 35 characters: it
+# starts in column 5 of 40).
 PROGRAMS = [
     ("tools/vm-examples/hello.s", "Text, numbers and a subroutine"),
     ("tools/vm-examples/spin.s", "How fast the VM runs"),
     ("tools/vm-examples/play.s", "Sprite, stick, knob, sound, LED"),
     ("tools/vm-examples/cube3d.s", "Spinning cubes on the 3D layer"),
     ("tools/vm-examples/visitors.s", "Counts its runs in the save area"),
+    ("tools/vm-examples/busdemo.s", "One key, one beep: follow the bus"),
 ]
-DESC_MAX = 38
+DESC_MAX = 35
 
 
 def generate():
