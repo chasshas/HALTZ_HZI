@@ -75,6 +75,7 @@ int sim_save_open(const char *path);
 void sim_panel_set_cpu_knob(uint8_t knob);
 void sim_panel_leds(uint16_t *pc, uint8_t *op); /* what the 24 LEDs show */
 void sim_panel_step(void); /* one STEP press */
+int sim_panel_run(void);   /* the RUN/HALT LED: panel_run_t */
 
 /* ---- BOOT button (hzsim.c) --------------------------------------------------------------- */
 

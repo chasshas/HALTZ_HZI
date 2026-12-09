@@ -10,6 +10,7 @@ static volatile uint8_t s_cpu_knob = 255;
 static volatile uint32_t s_steps, s_steps_taken;
 static volatile uint16_t s_pc;
 static volatile uint8_t s_op;
+static volatile panel_run_t s_run = PANEL_RUN_IDLE;
 
 esp_err_t panel_start(void) {
     return ESP_OK;
@@ -43,6 +44,14 @@ void sim_panel_set_cpu_knob(uint8_t knob) {
 void sim_panel_leds(uint16_t *pc, uint8_t *op) {
     *pc = s_pc;
     *op = s_op;
+}
+
+void panel_run_led(panel_run_t state) {
+    s_run = state;
+}
+
+int sim_panel_run(void) {
+    return (int)s_run;
 }
 
 void sim_panel_step(void) {

@@ -1,8 +1,12 @@
 # HZI+ v1: the exhibition build of HALTZ (proposal)
 
-Status: draft, rev 3, 2026-12-09. Built (PC tests and hzsim pass, not yet run on the boards):
-section 2 (no cartridges), section 4 (the keyboard module and its link) and the module knobs of
-section 5 with protocol v5's SPEED. The rest is a proposal.
+Status: draft, rev 4, 2026-12-09. **All the software is written** (PC tests and hzsim pass, every
+firmware builds); **none of it has run on the boards yet**. What is left: the hardware (build
+order step 6), the HDMI bring-up, and the board checks in section 8.
+Rev 4: status line, attract mode, BUS DEMO (section 6); module LEDs through 74HC595s and the
+24-LED front panel (section 5); the bus knob with LINK_RATE, SLOW and VISIBLE links (section 5);
+FRAME stretched to 8 ms, RUN/HALT LED, the power button; open questions 2 and 3 answered; the
+board checklist (section 8).
 Rev 3: keyboard firmware `firmware/kbd-pico`, the I/O board's keyboard link (`kb_link.c`), HALT =
 HID Pause, MENU = HID Application; the Fn layer as built.
 Rev 2: the keyboard board is Pico 2 W #2. The GPU knob caps the frame rate (it doesn't slow single
@@ -245,8 +249,17 @@ What a visitor sees:
   PC (16) and the opcode at it (8), every slice when the CPU knob slows the VM, every 20 ms at
   full speed. **Built** (`panel_show()`, hzsim shows them under the screen).
 - STEP button: with the CPU knob at "paused", each press runs one instruction. **Built.** (Presses
-  while not paused are dropped.) RUN/HALT LED: green running, red halted (the S3 board's RGB LED;
-  not yet).
+  while not paused are dropped.) RUN/HALT LED: green running, red halted, dim blue idle, on the S3
+  board's RGB LED (WS2812 on GPIO48; v1.1 DevKits have it on GPIO38: build with
+  `-DPIN_RGB_LED=38`). **Built** (`panel_run_led()` over RMT; hzsim draws it at the end of the
+  PC line).
+- FRAME on the link bar: the plus GPU stretches each FRAME pulse to 8 ms with an alarm (a new
+  PRESENT during a pulse ends the old one first, so the S3 still counts every rising edge).
+  **Built** (`link.c`).
+- Power button (GPIO16, architecture-v1 "Power"): HZI+ turns off only after a 2 s hold
+  (gracefully: the program ends, "Goodbye.", the power-down sound, LED off, the Pico and the
+  ESP32 held in reset, deep sleep; a press wakes it). The original build: short press graceful,
+  4 s forced. **Built** (`power.c`), both builds.
 
 ### Module LEDs (all modules)
 Decided 2026-12-09: LEDs are plentiful (about 200 on hand), so every module shows what goes
@@ -294,15 +307,41 @@ Each step is tested on the PC first (hzsim, PC tests), then on the boards.
 4. Keyboard module: firmware (scanner and ghost check tested on the PC), keyboard link, I/O board
    merge. **Done 2026-12-09** (PC test `kbd_keys_tests`; hzsim: `-k` with `\016` MENU, `\017` HALT).
 5. Bus knob: SLOW (hardware clock steps), then VISIBLE (bit-banged SPI, software UARTs), LINK_RATE
-   and fallback.
-6. Hardware: link bars, knobs, front panel, base plates, hub.
-7. Show polish: attract mode, status line, BUS DEMO, HDMI bring-up, signage.
+   and fallback. **Written 2026-12-09** (PC tests, hzsim `-b`; not run on the boards).
+6. Hardware: link bars, knobs, front panel, base plates, hub, 595 strips.
+7. Show polish: attract mode, status line, BUS DEMO **written 2026-12-09**; signage: the block
+   diagram `docs/hziplus-modules.svg`; HDMI bring-up (needs the boards).
 
 ## 8. Checks before the show
-- Every existing PC test and both builds (HZI and HZI+) pass.
-- New PC tests: ghost check, LINK_RATE switch and fallback, deadline scaling, NVS saves in hzsim.
+- Every existing PC test and both builds (HZI and HZI+) pass. **Done 2026-12-09** (and the PC
+  tests asked for here: ghost check, LINK_RATE switch and fallback, NVS saves in hzsim).
 - Boards: GPU stress test PASS at 10 MHz **with the link bar fitted**; each knob turned from end to
   end without a link reset; BUS DEMO followed end to end at VISIBLE speed; one hour unattended.
+
+### Board checklist (everything below was written without the boards)
+Flash all four boards together (protocol v5 and the new LINK_RATE). Go in this order; each line
+says what to look for, and where to look if it doesn't work.
+1. **HZI first, then HZI+.** Original builds (`cpu`, `esp32dev`, GPU `build`): the bring-up
+   screen, GPU stress test PASS at 10 MHz, I/O keys `i p b l`. The power button: a short press
+   shows "Goodbye." and sleeps; a press wakes it (`power.c`; GPIO16 must be an RTC pin). Then the
+   plus builds (`cpu_plus`, `esp32dev_plus`, GPU `build-plus`, `haltz_kbd.uf2`).
+2. **Launcher and status line** (no knobs wired: the ADC pins float, so wire the knobs or expect
+   odd speeds). The bottom row shows `CPU full GPU ..fps I/O full BUS fast`. Leave it 2 minutes:
+   attract mode, any key back.
+3. **RUN/HALT LED**: blue at the launcher, green running, red after HALT. Nothing: the board is a
+   v1.1 (`-DPIN_RGB_LED=38`).
+4. **595 strips** one module at a time: the CPU strip counts the PC at a slow CPU knob; the GPU's
+   ring bar fills while CUBE3D draws, its activity LEDs flicker; the I/O strip follows the stick.
+   An LED that is wrong but steady: check the strip order (chip 0 is wired to the board).
+5. **Knobs**: each end to end, no link reset (the S3 console prints resets).
+6. **Bus knob, SLOW** (120-239): the console prints `gpu: link SLOW` and `io: link rate SLOW`,
+   the I/O board `io: link rate`, the keyboard `link: rate`. Keys and drawing still work, slower.
+   Back to 255: FAST again without a reset.
+7. **Bus knob, VISIBLE** (0-119): start BUSDEMO at FAST, then turn it down. The link bar LEDs show
+   bits; one key takes seconds per link. If a link resets: watch for `back to FAST` (fallback):
+   the soft UART's timing (`haltz_esp_uart.c`, the keyboard's repeating timer) or the Pico's SPI
+   slave at a few Hz (the GPU prints `the S3 now clocks the link at ...`).
+8. **One hour unattended** in attract mode, then the GPU stress test with the link bars fitted.
 
 ## 9. Open questions
 1. (Answered: the keyboard board is Pico 2 W #2.)

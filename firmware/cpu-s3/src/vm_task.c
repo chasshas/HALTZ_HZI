@@ -295,6 +295,7 @@ void vm_set_status_line(const char *text) {
 /* ---- program life ------------------------------------------------------------------------ */
 
 static void enter_running(void) {
+    panel_run_led(PANEL_RUN_RUNNING);
     vm_pace_reset(&s_pace);
     s_state = VM_RUNNING;
     s_resumed_us = s_busy_since_us = now_us();
@@ -346,6 +347,7 @@ static void begin(const uint8_t *image, size_t len, const mifare_card_t *card) {
 
 static void stop(why_t why) {
     leave_running();
+    panel_run_led(PANEL_RUN_HALTED);
     s_state = VM_STOPPED;
     s_why = why;
     if (why != WHY_STEP) {
@@ -367,6 +369,7 @@ static void finish(const char *how) {
     io_volume(HALTZ_IO_VOICES_ALL, 255); /* the kernel's volumes back (vm-v1 section 6) */
     s_mon_shown = false;
     s_status_shown = false; /* the picture goes back to the launcher */
+    panel_run_led(PANEL_RUN_IDLE);
     s_state = VM_IDLE;
     s_active = false; /* the caller takes the screen back now */
 }

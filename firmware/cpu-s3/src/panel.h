@@ -28,6 +28,10 @@ uint8_t panel_bus_knob(void);
 /* True once for every STEP press (debounced). Any task. */
 bool panel_step_take(void);
 
+/* The RUN/HALT LED (the S3 board's RGB LED, HZI+): what the VM does. */
+typedef enum { PANEL_RUN_IDLE, PANEL_RUN_RUNNING, PANEL_RUN_HALTED, PANEL_RUN_OFF } panel_run_t;
+void panel_run_led(panel_run_t state);
+
 /* The LEDs: the VM's program counter (16) and the opcode at it (8), haltz/leds_plus.h.
  * Shifts out only when something changed. Called from the VM task. */
 void panel_show(uint16_t pc, uint8_t op);

@@ -37,6 +37,11 @@
 #define PIN_PANEL_SER   4 /* 595 #0 SER (data) */
 #define PIN_PANEL_SRCLK 5 /* SRCLK of all three (shift clock) */
 #define PIN_PANEL_RCLK  6 /* RCLK of all three (latch) */
+/* RUN/HALT LED: the DevKitC-1's own RGB LED (WS2812). GPIO48 on v1.0 boards, GPIO38 on v1.1:
+ * build with -DPIN_RGB_LED=38 for those. */
+#ifndef PIN_RGB_LED
+#define PIN_RGB_LED 48
+#endif
 
 /* ---- Buttons ---- */
 #define PIN_POWER_BUTTON 16 /* pull-up, active low; RTC GPIO, wakes from deep sleep */

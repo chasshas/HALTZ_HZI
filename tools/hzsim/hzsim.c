@@ -761,6 +761,11 @@ int main(int argc, char **argv) {
             sim_io_led(rgb);
             SDL_SetRenderDrawColor(ren, rgb[0], rgb[1], rgb[2], 255);
             SDL_RenderFillRect(ren, &(SDL_Rect){4, SCREEN_H + 1, 12, 6}); /* first line */
+            /* the S3's RUN/HALT LED (panel_run_led), at the end of the PC line */
+            static const uint8_t run_rgb[4][3] = {{0, 0, 120}, {0, 200, 0}, {220, 0, 0}, {0, 0, 0}};
+            const uint8_t *rc = run_rgb[sim_panel_run() & 3];
+            SDL_SetRenderDrawColor(ren, rc[0], rc[1], rc[2], 255);
+            SDL_RenderFillRect(ren, &(SDL_Rect){SCREEN_W - 16, SCREEN_H + 17, 12, 6});
             SDL_RenderPresent(ren);
 
             char t[96];

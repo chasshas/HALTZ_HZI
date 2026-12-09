@@ -94,7 +94,7 @@ The RC522's pins (GPIO4-7, 15) are free in the plus build. They can't be used fo
 | Bus knob wiper | GPIO2 | ADC1 channel 1; knob ends on 3V3 and GND |
 | Front panel chain SER, SRCLK, RCLK | GPIO4, 5, 6 | three 595s: PC (16) and opcode (8), section "Module LEDs" |
 | STEP button | GPIO41 | to GND, internal pull-up |
-| RUN/HALT | on-board RGB LED | no wiring |
+| RUN/HALT | on-board RGB LED | no wiring; GPIO48 (DevKitC-1 v1.0) or GPIO38 (v1.1: build with `-DPIN_RGB_LED=38`) |
 | spare | GPIO7, 15, 47, 39, 40, 42 | | |
 Unchanged: power button GPIO16, GPU link, I/O link (wiring-v1.md stages 1, 3, 4).
 

@@ -48,6 +48,7 @@
 #include "panel.h"
 #include "plus_config.h"
 #include "plus_run.h"
+#include "power.h"
 #include "vm_task.h"
 #include "haltz/board_ids.h"
 #include "haltz/msgs.h"
@@ -326,6 +327,7 @@ static void console_task(void *arg) {
 void app_main(void) {
     esp_err_t con_err = con_early_init(); /* from here on, output is kept for the TFT */
     print_banner();
+    power_boot(); /* let go of the reset lines held during standby */
     if (con_err != ESP_OK) {
         printf("console: no stdout tee (%s), output on the serial ports only\n",
                esp_err_to_name(con_err));
@@ -352,6 +354,10 @@ void app_main(void) {
     err = vm_start(); /* VM task on core 1; programs start from the bring-up screen */
     if (err != ESP_OK) {
         printf("vm: did not start: %s\n", esp_err_to_name(err));
+    }
+    err = power_start(); /* the soft power button (architecture-v1 "Power") */
+    if (err != ESP_OK) {
+        printf("power: button task did not start: %s\n", esp_err_to_name(err));
     }
     err = con_start(0, HALTZ_GPU_TEXT_ROWS);
     if (err != ESP_OK) {

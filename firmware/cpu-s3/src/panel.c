@@ -15,6 +15,8 @@
 #if HALTZ_PLUS
 
 #include "driver/gpio.h"
+#include "driver/rmt_encoder.h"
+#include "driver/rmt_tx.h"
 #include "esp_adc/adc_oneshot.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -35,6 +37,43 @@ static volatile uint32_t s_step_presses;
 static uint32_t s_step_taken;
 static uint8_t s_leds_shown[HALTZ_LEDS_CPU_CHIPS];
 static bool s_started;
+
+/* RUN/HALT LED: the DevKit's WS2812 driven by RMT (10 MHz ticks), GRB, MSB first. */
+#define RGB_RES_HZ 10000000
+static rmt_channel_handle_t s_rgb_ch;
+static rmt_encoder_handle_t s_rgb_enc;
+static volatile panel_run_t s_run_state = PANEL_RUN_OFF;
+
+static esp_err_t rgb_init(void) {
+    rmt_tx_channel_config_t ch = {.gpio_num = PIN_RGB_LED,
+                                  .clk_src = RMT_CLK_SRC_DEFAULT,
+                                  .resolution_hz = RGB_RES_HZ,
+                                  .mem_block_symbols = 48,
+                                  .trans_queue_depth = 2};
+    esp_err_t err = rmt_new_tx_channel(&ch, &s_rgb_ch);
+    rmt_bytes_encoder_config_t enc = {
+        .bit0 = {.level0 = 1, .duration0 = 3, .level1 = 0, .duration1 = 9}, /* 0.3 / 0.9 us */
+        .bit1 = {.level0 = 1, .duration0 = 9, .level1 = 0, .duration1 = 3}, /* 0.9 / 0.3 us */
+        .flags.msb_first = 1};
+    if (err == ESP_OK) {
+        err = rmt_new_bytes_encoder(&enc, &s_rgb_enc);
+    }
+    if (err == ESP_OK) {
+        err = rmt_enable(s_rgb_ch);
+    }
+    return err;
+}
+
+void panel_run_led(panel_run_t state) {
+    if (!s_started || s_rgb_ch == NULL || state == s_run_state) {
+        return;
+    }
+    s_run_state = state;
+    /* G, R, B; kept dim: the DevKit's LED is bright and right next to the visitors */
+    static const uint8_t k_grb[4][3] = {{0, 0, 12}, {40, 0, 0}, {0, 40, 0}, {0, 0, 0}};
+    rmt_transmit_config_t tx = {.loop_count = 0};
+    rmt_transmit(s_rgb_ch, s_rgb_enc, k_grb[state], 3, &tx);
+}
 
 /* 24 bits into the 595 chain, then the latch: the LEDs change all at once. A few us. */
 static void shift_out(const uint8_t chips[HALTZ_LEDS_CPU_CHIPS]) {
@@ -134,6 +173,12 @@ esp_err_t panel_start(void) {
     if (xTaskCreatePinnedToCore(panel_task, "panel", 3072, NULL, 3, NULL, 0) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
+    if (rgb_init() != ESP_OK) {
+        printf("panel: no RUN/HALT LED on GPIO%d\n", PIN_RGB_LED);
+        s_rgb_ch = NULL;
+    } else {
+        panel_run_led(PANEL_RUN_IDLE);
+    }
     printf("panel: CPU knob %u, bus knob %u\n", s_knob[0], s_knob[1]);
     return ESP_OK;
 }
@@ -189,6 +234,10 @@ bool panel_step_take(void) {
 void panel_show(uint16_t pc, uint8_t op) {
     (void)pc;
     (void)op;
+}
+
+void panel_run_led(panel_run_t state) {
+    (void)state;
 }
 
 #endif

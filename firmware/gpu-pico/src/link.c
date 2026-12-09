@@ -5,6 +5,7 @@
 #include "hardware/irq.h"
 #include "hardware/spi.h"
 #include "hardware/sync.h"
+#include "pico/critical_section.h"
 #include "pico/stdlib.h"
 
 #include "board_pins.h"
@@ -168,15 +169,58 @@ void link_poll(void) {
     gpio_put(PIN_LINK_BUSY, s_busy);
 }
 
+#if HALTZ_PLUS
+/* HZI+: the FRAME pulse is stretched to 8 ms so its LED on the link bar can be seen
+ * (wiring-plus-v1.md); the S3 counts rising edges, and 8 ms stays under a 60 Hz frame. An
+ * alarm ends it, so neither core waits. A pulse during a pulse ends the old one first: every
+ * PRESENT still gives its own rising edge. */
+#define FRAME_STRETCH_MS 8
+static critical_section_t s_frame_cs;
+static volatile alarm_id_t s_frame_alarm;
+
+static int64_t frame_end(alarm_id_t id, void *user) {
+    (void)user;
+    critical_section_enter_blocking(&s_frame_cs);
+    if (s_frame_alarm == id) {
+        gpio_put(PIN_LINK_FRAME, 0);
+        s_frame_alarm = 0;
+    }
+    critical_section_exit(&s_frame_cs);
+    return 0; /* once */
+}
+
+void link_frame_pulse(void) {
+    critical_section_enter_blocking(&s_frame_cs);
+    if (s_frame_alarm > 0) {
+        cancel_alarm(s_frame_alarm);
+        s_frame_alarm = 0;
+        gpio_put(PIN_LINK_FRAME, 0);
+        busy_wait_us(HALTZ_GPU_FRAME_PULSE_US + 1); /* low long enough for a new edge */
+    }
+    gpio_put(PIN_LINK_FRAME, 1);
+    alarm_id_t id = add_alarm_in_ms(FRAME_STRETCH_MS, frame_end, NULL, false);
+    if (id > 0) {
+        s_frame_alarm = id;
+    } else { /* no alarm free: the plain short pulse */
+        busy_wait_us(HALTZ_GPU_FRAME_PULSE_US + 1);
+        gpio_put(PIN_LINK_FRAME, 0);
+    }
+    critical_section_exit(&s_frame_cs);
+}
+#else
 void link_frame_pulse(void) {
     gpio_put(PIN_LINK_FRAME, 1);
     busy_wait_us(HALTZ_GPU_FRAME_PULSE_US + 1);
     gpio_put(PIN_LINK_FRAME, 0);
 }
+#endif
 
 /* ---- init -------------------------------------------------------------------------------- */
 
 void link_init(void) {
+#if HALTZ_PLUS
+    critical_section_init(&s_frame_cs);
+#endif
     gpio_init(PIN_LINK_BUSY);
     gpio_put(PIN_LINK_BUSY, 1);
     gpio_set_dir(PIN_LINK_BUSY, GPIO_OUT);
