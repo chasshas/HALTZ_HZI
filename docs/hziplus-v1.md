@@ -1,8 +1,10 @@
 # HZI+ v1: the exhibition build of HALTZ (proposal)
 
-Status: draft, rev 4, 2026-12-09. **All the software is written** (PC tests and hzsim pass, every
+Status: draft, rev 5, 2026-12-09. **All the software is written** (PC tests and hzsim pass, every
 firmware builds); **none of it has run on the boards yet**. What is left: the hardware (build
 order step 6), the HDMI bring-up, and the board checks in section 8.
+Rev 5: eight show programs (section 6, item 5), launcher pages, attract mode takes turns
+with nine demos.
 Rev 4: status line, attract mode, BUS DEMO (section 6); module LEDs through 74HC595s and the
 24-LED front panel (section 5); the bus knob with LINK_RATE, SLOW and VISIBLE links (section 5);
 FRAME stretched to 8 ms, RUN/HALT LED, the power button; open questions 2 and 3 answered; the
@@ -54,7 +56,10 @@ Built 2026-12-09 (runs in hzsim; not yet run on the board).
   compiled in both builds, but HZI+ never starts them (no card polling, no "card pulled = halt",
   no burner: keys `u`, `w w` and the PC burner are not there) and the linker drops them.
 - **Launcher** (`launcher.c`, the architecture's boot step 4 without "INSERT CARTRIDGE"): a list of
-  `vm_builtins[]`: up / down + Enter or Space, or the number keys 1-9 and 0. After a program ends its
+  `vm_builtins[]`: up / down + Enter or Space, or the number keys 1-9 and 0. More programs than
+  one screen holds (10 with the firmware's four help lines, 9 in hzsim): pages, left / right (or
+  PgUp / PgDn) turn them, the number keys count from the page's first program, up / down go on
+  across pages (up to 30 programs). After a program ends its
   last picture stays with "Program ended. Press any key." The same file runs in hzsim. Each entry has
   a one-line description, kept next to the program's name in `tools/gen_vm_builtin.py`. There is no
   624-byte limit any more, only the VM's 64 KB.
@@ -274,7 +279,8 @@ Wiring, chips and the bit table: wiring-plus-v1.md "Module LEDs".
 ## 6. More for the exhibition
 In order of value:
 1. **Runs unattended.** Power on -> launcher. No input for 2 minutes -> attract mode: the demo
-   programs take turns (CUBE3D, PLAY, BUS DEMO), any key returns to the launcher. Link recovery is
+   programs take turns (CUBE3D, SNAKE, SORT, STARS, PIANO, MANDEL, LIFE, BANNER, BUS DEMO;
+   rev 4 had CUBE3D, PLAY, BUS DEMO), any key returns to the launcher. Link recovery is
    already automatic. **Built** (`launcher.c`: `launcher_set_attract()`, `launcher_tick()`,
    `launcher_input()`; each demo 20 s; any key, console character or stick button ends it and
    is used up; hzsim `-a IDLE[:RUN]`, test in test_hzsim.py).
@@ -295,7 +301,22 @@ In order of value:
    board yet, and it needs the seven-wire move to wiring 2. Do this bring-up well before the show.
 4. **Signage**: a printed block diagram of the modules and links, with the LED names. Attract mode
    can show the same diagram on the monitor.
-5. **Visitor-proof**: no flash-writing keys in the plus build; the power button turns off only on a
+5. **Show programs** (written 2026-12-09, run in hzsim; `tools/vm-examples`, built-in programs
+   7-14). Each one shows one part of the computer best, and says on the screen what to do:
+
+   | Program | What it shows | Turn this knob |
+   |---|---|---|
+   | SORT | bubble, insertion, selection sort and quicksort on 64 coloured bars; white marks under the two bars being compared, a flash and a beep per swap, both counted. Quicksort is recursive; Space leaves it from any depth (getsp / setsp) | CPU: one compare at a time. The program knob: 1-32 steps a frame |
+   | MANDEL | the Mandelbrot set in 4.12 fixed point. MUL keeps 16 bits, so it fills a table of 16385 squares first (additions only) and needs no multiply: about 33 instructions a step; the main cardioid and bulb are found by a test. Four views, each timed on the screen (hzrun at 5 MIPS: 5 to 14 s) | CPU: the rows come slower |
+   | LIFE | Conway's Game of Life, 64 x 46 cells; each generation counts 8 neighbours for 2944 cells and draws only the changes; a new board when it settles | CPU, GPU |
+   | SNAKE | a game on the tile layer (patterns, TILE_FILL), the best score in the save area (flash); nobody playing, it plays itself (DEMO), and the demo's scores don't count | keyboard, stick |
+   | PIANO | two octaves drawn on the bitmap; digits = white keys, letters = a pentatonic scale, the stick a theremin on voice B, the program knob the volume; after 5 s alone it plays Ode to Joy with the keys lighting up | I/O (sound) |
+   | SCOPE | the stick's x and y and the program knob as scrolling traces (BMP_COPY), each key as a line with its HID usage code | I/O: the traces turn into stairs |
+   | STARS | 80 stars projected from 3D every frame (lines from where they were, so fast stars streak), a ship sprite, the frames counted each second | GPU: the count drops |
+   | BANNER | LED-dot letters, 4 x 4 tiles each (16 dot patterns made by the program), scrolled by the GPU with TILE_SCROLL; type a message and Enter | GPU, bus: little traffic |
+
+   PC tests: `tools/test_hzsim.py` runs each one and checks its screen.
+6. **Visitor-proof**: no flash-writing keys in the plus build; the power button turns off only on a
    long press; HALT and MENU always bring back the launcher.
 
 ## 7. Build order

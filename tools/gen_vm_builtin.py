@@ -27,6 +27,14 @@ PROGRAMS = [
     ("tools/vm-examples/cube3d.s", "Spinning cubes on the 3D layer"),
     ("tools/vm-examples/visitors.s", "Counts its runs in the save area"),
     ("tools/vm-examples/busdemo.s", "One key, one beep: follow the bus"),
+    ("tools/vm-examples/sort.s", "Four sorting methods, step by step"),
+    ("tools/vm-examples/mandel.s", "The Mandelbrot set, point by point"),
+    ("tools/vm-examples/life.s", "Conway's Game of Life"),
+    ("tools/vm-examples/snake.s", "A game; the best score is kept"),
+    ("tools/vm-examples/piano.s", "Play notes; the stick is a theremin"),
+    ("tools/vm-examples/scope.s", "The inputs as an oscilloscope"),
+    ("tools/vm-examples/stars.s", "Fly through stars, count the frames"),
+    ("tools/vm-examples/banner.s", "Big letters running on the tiles"),
 ]
 DESC_MAX = 35
 

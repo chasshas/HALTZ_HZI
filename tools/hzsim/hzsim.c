@@ -6,7 +6,8 @@
  *     -m        no sound
  *     -H        headless: no window, no sound (for scripts and tests)
  *     -k TEXT   type TEXT on the keyboard ("\n" in TEXT is Enter, \033 is Esc, \016 the HZI+
- *               MENU key, \017 its HALT key), from 0.5 s
+ *               MENU key, \017 its HALT key, \034 \035 \036 \037 the arrows right, left, up,
+ *               down), from 0.5 s
  *     -f N      quit after N frames (60 per second)
  *     -o FILE   save the screen as PNG when quitting
  *     -s FILE   keep the programs' save areas in FILE (SAVE_READ / SAVE_WRITE)
@@ -75,7 +76,7 @@
 #define STICK_RANGE 80 /* screen pixels from the centre for a full stick */
 #define KEY_START_FRAMES 30
 #define KEY_FRAMES       3 /* -k: frames per press and per release */
-#define MAX_PROGRAMS     10
+#define MAX_PROGRAMS     LAUNCHER_MAX_PROGS
 
 volatile bool sim_boot_pressed;
 
@@ -243,6 +244,10 @@ static bool usage_for(char c, uint8_t *usage, bool *shift) {
         *usage = HALTZ_KEY_MENU; /* HZI+ MENU key */
     } else if (c == 0x0F) {
         *usage = HALTZ_KEY_PAUSE; /* HZI+ HALT key */
+    } else if (c >= 0x1C && c <= 0x1F) { /* \034 right, \035 left, \036 up, \037 down */
+        static const uint8_t arrows[] = {HALTZ_KEY_RIGHT, HALTZ_KEY_LEFT, HALTZ_KEY_UP,
+                                         HALTZ_KEY_DOWN};
+        *usage = arrows[c - 0x1C];
     } else if (c != 0 && strchr(digit_shift, c) != NULL) {
         int d = (int)(strchr(digit_shift, c) - digit_shift);
         *usage = d == 0 ? HALTZ_KEY_0 : (uint8_t)(HALTZ_KEY_1 + d - 1);
@@ -634,7 +639,8 @@ int main(int argc, char **argv) {
 
     launcher_init(HALTZ_PLUS ? "HZI+ SIMULATOR" : "HALTZ SIMULATOR", s_progs, s_nprogs, k_help,
                   sizeof k_help / sizeof k_help[0]);
-    static const char *const attract[] = {"CUBE3D", "PLAY", "BUSDEMO"};
+    static const char *const attract[] = {"CUBE3D", "SNAKE", "SORT", "STARS", "PIANO",
+                                          "MANDEL", "LIFE", "BANNER", "BUSDEMO"};
     launcher_set_attract(attract, sizeof attract / sizeof attract[0],
                          (uint32_t)attract_idle * 1000u, (uint32_t)attract_run * 1000u);
     launcher_tick(sim_ms());

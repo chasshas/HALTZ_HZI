@@ -75,7 +75,8 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         images = {}
-        for name in ("hello", "echo", "spin", "play", "visitors", "busdemo"):
+        for name in ("hello", "echo", "spin", "play", "visitors", "busdemo", "sort", "mandel",
+                     "life", "snake", "piano", "scope", "stars", "banner"):
             out = tmp / f"{name}.hzp"
             subprocess.run([sys.executable, str(ROOT / "tools" / "hzasm.py"),
                             str(EXAMPLES / f"{name}.s"), "-o", str(out)], check=True,
@@ -133,12 +134,17 @@ def main():
         check(text_row_lit(rows, 1) > 50, "heading on row 1")
         check(text_row_lit(rows, 3) > 50, "prompt on row 3")
         check(lit(rows, 8, 40, 312, 48) > 2000, "the chosen program's row drawn inverted")
-        check(text_row_lit(rows, 6) > 50 and text_row_lit(rows, 7) == 0,
-              "description under the title, then a blank row")
+        check(text_row_lit(rows, 6) > 50 and text_row_lit(rows, 7) > 50,
+              "description under the title, the next title under it (two rows each: pages)")
+        check(lit(rows, 200, 24, 312, 32) > 50, "page 1/2 on the prompt row")
         code, out = run(sim, ["-f", "200", "-k", "1"], "")
         check(code == 0 and "HELLO ended (EXIT 0)" in out, f"key 1 runs HELLO ({code})\n{out}")
         code, out = run(sim, ["-f", "200", "-k", "\n"], "")
         check(code == 0 and "HELLO ended (EXIT 0)" in out, f"Enter runs the chosen one, the first ({code})\n{out}")
+        code, out = run(sim, ["-f", "120", "-k", "\0341"], "")
+        check("SNAKE started" in out, f"right turns the page, 1 is its first program\n{out}")
+        code, out = run(sim, ["-f", "120", "-k", "\036\n"], "")
+        check("BANNER started" in out, f"up from the first program: the last one\n{out}")
 
         print("VISITORS: the save area lives on between runs (-s file, flash on the board)")
         saves = tmp / "saves.bin"
@@ -189,7 +195,7 @@ def main():
         print("Attract mode: the demos take turns, any key brings the list back")
         code, out = run(sim, ["-f", "450", "-a", "1:2"], "")
         turns = re.findall(r"attract mode, (\w+)", out)
-        check(turns[:3] == ["CUBE3D", "PLAY", "BUSDEMO"], f"demos in turn: {turns}\n{out}")
+        check(turns[:3] == ["CUBE3D", "SNAKE", "SORT"], f"demos in turn: {turns}\n{out}")
         shot = tmp / "attract-key.png"
         code, out = run(sim, ["-f", "290", "-a", "2:30", "-k", "\x01\x01\x01x", "-o", str(shot)], "")
         check("attract mode, CUBE3D" in out and "attract mode ended" in out
@@ -214,6 +220,49 @@ def main():
                   f"bus knob {knob}: heading {'drawn' if drawn else 'still on the wire'} after 2.5 s")
             if knob == "130":
                 check(text_row_lit(rows, 29) > 1000, "status line while the bus is slow")
+
+        print("The show programs: each draws what it should")
+        shot = tmp / "sort.png"
+        code, out = run(sim, ["-f", "120", "-o", str(shot), str(images["sort"])], "")
+        check(code == 4, f"SORT still running ({code})\n{out}")
+        rows = read_png(shot)
+        check(text_row_lit(rows, 1) > 50 and text_row_lit(rows, 2) > 50, "SORT: method and counters")
+        check(lit(rows, 0, 180, 320, 232) > 10000, "SORT: the bars")
+        shot = tmp / "mandel.png"
+        code, out = run(sim, ["-f", "300", "-o", str(shot), str(images["mandel"])], "")
+        rows = read_png(shot)
+        check(lit(rows, 0, 0, 40, 40) == 1600, "MANDEL: the outside is coloured")
+        check(lit(rows, 200, 110, 220, 130) == 0, "MANDEL: the inside of the set is black")
+        check(text_row_lit(rows, 29) > 50, "MANDEL: the view's name")
+        shot = tmp / "life.png"
+        code, out = run(sim, ["-f", "60", "-o", str(shot), str(images["life"])], "")
+        rows = read_png(shot)
+        check(text_row_lit(rows, 0) > 50 and lit(rows, 0, 10, 320, 240) > 1000, "LIFE: cells")
+        shot = tmp / "snake.png"
+        code, out = run(sim, ["-f", "240", "-k", "s", "-o", str(shot), str(images["snake"])], "")
+        rows = read_png(shot)
+        check(lit(rows, 0, 16, 16, 240) > 3000, "SNAKE: the wall")
+        check(text_row_lit(rows, 15, 30) > 50, "SNAKE: down into the wall, GAME OVER")
+        shot = tmp / "piano.png"
+        code, out = run(sim, ["-f", "45", "-m", "-k", "1", "-o", str(shot), str(images["piano"])], "")
+        rows = read_png(shot)
+        r = rows[200]
+        check(r[3 * 15] > 200 and r[3 * 15 + 1] > 200 and r[3 * 15 + 2] < 100, "PIANO: key 1 lights C4")
+        check(text_row_lit(rows, 9) > 50, "PIANO: the note's name")
+        shot = tmp / "scope.png"
+        code, out = run(sim, ["-f", "60", "-k", "a", "-o", str(shot), str(images["scope"])], "")
+        rows = read_png(shot)
+        check(text_row_lit(rows, 29) > 200, "SCOPE: the key's usage on the bottom row")
+        check(lit(rows, 200, 54, 320, 58) > 60, "SCOPE: the x trace (2 pixels a frame)")
+        shot = tmp / "stars.png"
+        code, out = run(sim, ["-f", "150", "-o", str(shot), str(images["stars"])], "")
+        rows = read_png(shot)
+        check(lit(rows, 0, 16, 320, 200) > 100, "STARS: stars")
+        check(text_row_lit(rows, 29) > 100, "STARS: frames a second")
+        shot = tmp / "banner.png"
+        code, out = run(sim, ["-f", "200", "-o", str(shot), str(images["banner"])], "")
+        rows = read_png(shot)
+        check(lit(rows, 0, 76, 320, 148) > 6000, "BANNER: the dots of the sign")
 
         print("Errors: a file that isn't a program image")
         bad = tmp / "bad.hzp"

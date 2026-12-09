@@ -4,7 +4,9 @@
  * gpu.h, sets the LED with io.h and starts programs with vm_task.h, so hzsim runs the same code.
  *
  * Keys while no program runs: up / down choose, Enter or Space start, 1-9 and 0 start the
- * program with that number. After a program ends its last picture stays with a line at the
+ * program with that number on the page shown. More programs than fit on one screen: the list
+ * has pages (up to 10 programs each, fewer when the help lines need the rows); left / right and
+ * PgUp / PgDn turn the page, and up / down go on to the next page at the ends. After a program ends its last picture stays with a line at the
  * bottom until a key brings the list back. MENU (HID Application, the HZI+ keyboard's MENU key)
  * at any time: the program ends and the list comes back at once.
  *
@@ -30,9 +32,9 @@
 extern "C" {
 #endif
 
-#define LAUNCHER_MAX_PROGS 10 /* keys 1-9 and 0 */
+#define LAUNCHER_MAX_PROGS 30 /* up to 10 a page: keys 1-9 and 0 */
 #define LAUNCHER_MAX_HELP  6  /* help lines at the bottom of the list, above the status row */
-#define LAUNCHER_MAX_ATTRACT 4
+#define LAUNCHER_MAX_ATTRACT 10
 
 typedef struct {
     const char *title;

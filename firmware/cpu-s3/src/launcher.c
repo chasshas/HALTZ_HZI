@@ -8,7 +8,9 @@
  *   rows 8, 9    program 2 ... (three rows each with up to 6 programs, two rows each with
  *                more: up to 10 programs in rows 5-24)
  *   last rows    help lines, then the status row (HZI+) at the bottom
- * The chosen program's title row is drawn inverted.
+ * The chosen program's title row is drawn inverted. With more programs than the rows between
+ * row 5 and the help lines hold (two rows each, at most 10), the list has pages: row 3 says
+ * which page, left / right turn it, and the number keys count from the page's first program.
  */
 #include "launcher.h"
 
@@ -31,6 +33,7 @@ static size_t s_n;
 static const char *const *s_help;
 static size_t s_nhelp;
 static size_t s_sel;
+static size_t s_per_page; /* programs on a page */
 static launcher_screen_t s_screen = LAUNCHER_LIST;
 static const char *s_running = "";
 static bool s_menu_back; /* MENU ended the program: the list, not the "ended" line */
@@ -59,20 +62,38 @@ void launcher_init(const char *heading, const launcher_prog_t *progs, size_t n,
     s_nhelp = help != NULL ? (nhelp < LAUNCHER_MAX_HELP ? nhelp : LAUNCHER_MAX_HELP) : 0;
     s_sel = 0;
     s_screen = LAUNCHER_LIST;
+    /* Two rows a program between row 5 and the help lines, at most 10 (the number keys). */
+    size_t rows = ROW_STATUS - s_nhelp - ROW_FIRST;
+    s_per_page = rows / 2 < 10 ? rows / 2 : 10;
+    if (s_per_page == 0) {
+        s_per_page = 1;
+    }
+    if (s_n <= 6) {
+        s_per_page = 6; /* few programs: one page, a blank row between them */
+    }
+}
+
+static size_t page_first(void) {
+    return s_sel - s_sel % s_per_page;
+}
+
+static size_t page_count(void) {
+    return (s_n + s_per_page - 1) / s_per_page;
 }
 
 /* Rows per program: a blank row between them while they fit. */
 static size_t spacing(void) {
-    return s_n <= 6 ? 3 : 2;
+    return s_n <= 6 && page_count() == 1 ? 3 : 2;
 }
 
 static void draw_entry(size_t i) {
-    uint8_t row = (uint8_t)(ROW_FIRST + spacing() * i);
+    size_t k = i - page_first(); /* place on the page */
+    uint8_t row = (uint8_t)(ROW_FIRST + spacing() * k);
     bool sel = i == s_sel;
     uint8_t fg = sel ? HALTZ_COLOR_BLACK : HALTZ_COLOR_WHITE;
     uint8_t bg = sel ? HALTZ_COLOR_YELLOW : HALTZ_COLOR_BACKDROP;
     char line[HALTZ_GPU_TEXT_COLS + 1];
-    snprintf(line, sizeof line, " %u  %-16s", (unsigned)((i + 1) % 10), s_progs[i].title);
+    snprintf(line, sizeof line, " %u  %-16s", (unsigned)((k + 1) % 10), s_progs[i].title);
     gpu_text_fill(1, row, HALTZ_GPU_TEXT_COLS - 2, 1, ' ', fg, bg);
     gpu_text_print(1, row, fg, bg, line);
     if (s_progs[i].desc != NULL && s_progs[i].desc[0] != '\0') {
@@ -97,7 +118,15 @@ void launcher_show(void) {
     gpu_text_print(1, ROW_HEADING, HALTZ_COLOR_YELLOW, HALTZ_COLOR_BACKDROP, s_heading);
     gpu_text_print(1, ROW_PROMPT, HALTZ_COLOR_LIGHT_GREY, HALTZ_COLOR_BACKDROP,
                    s_n > 0 ? "Choose a program:" : "No programs.");
-    for (size_t i = 0; i < s_n; i++) {
+    if (page_count() > 1) {
+        char page[24];
+        snprintf(page, sizeof page, "page %u/%u  < >", (unsigned)(s_sel / s_per_page + 1),
+                 (unsigned)page_count());
+        gpu_text_print((uint8_t)(HALTZ_GPU_TEXT_COLS - 1 - strlen(page)), ROW_PROMPT,
+                       HALTZ_COLOR_LIGHT_BLUE, HALTZ_COLOR_BACKDROP, page);
+    }
+    size_t first = page_first();
+    for (size_t i = first; i < s_n && i < first + s_per_page; i++) {
         draw_entry(i);
     }
     for (size_t i = 0; i < s_nhelp; i++) {
@@ -159,14 +188,34 @@ static void choose(size_t i) {
     }
     size_t old = s_sel;
     s_sel = i;
+    if (old / s_per_page != i / s_per_page) {
+        launcher_show(); /* another page */
+        return;
+    }
     draw_entry(old);
     draw_entry(i);
     gpu_present();
 }
 
-/* Digit keys: 1 is the first program, 0 the tenth. */
+/* Left / right: the same place on the page before / after (the last program if that page is
+ * shorter). */
+static void turn_page(bool forward) {
+    size_t pages = page_count();
+    if (pages < 2) {
+        return;
+    }
+    size_t page = s_sel / s_per_page;
+    page = forward ? (page + 1) % pages : (page + pages - 1) % pages;
+    size_t i = page * s_per_page + s_sel % s_per_page;
+    choose(i < s_n ? i : s_n - 1);
+}
+
+/* Digit keys: 1 is the page's first program, 0 its tenth. */
 static void digit(int ch) {
-    launcher_start(ch == '0' ? 9 : (size_t)(ch - '1'));
+    size_t k = ch == '0' ? 9 : (size_t)(ch - '1');
+    if (k < s_per_page) {
+        launcher_start(page_first() + k);
+    }
 }
 
 void launcher_key(const io_key_event_t *ev) {
@@ -189,6 +238,14 @@ void launcher_key(const io_key_event_t *ev) {
         return;
     case HALTZ_KEY_DOWN:
         choose(s_sel + 1 < s_n ? s_sel + 1 : 0);
+        return;
+    case HALTZ_KEY_LEFT:
+    case HALTZ_KEY_PAGE_UP:
+        turn_page(false);
+        return;
+    case HALTZ_KEY_RIGHT:
+    case HALTZ_KEY_PAGE_DOWN:
+        turn_page(true);
         return;
     case HALTZ_KEY_ENTER:
     case HALTZ_KEY_SPACE:
