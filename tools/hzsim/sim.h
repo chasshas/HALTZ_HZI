@@ -54,7 +54,7 @@ void sim_io_leds(uint8_t chips[HALTZ_LEDS_IO_CHIPS]);
 void sim_io_tick(void);
 
 /* ---- sim_bus.c: the HZI+ bus knob (haltz/linkrate.h) ---- */
-enum { SIM_BUS_GPU, SIM_BUS_S3_IO, SIM_BUS_IO_S3, SIM_BUS_KBD, SIM_BUS_WIRES };
+enum { SIM_BUS_GPU, SIM_BUS_S3_IO, SIM_BUS_IO_S3, SIM_BUS_WIRES };
 void sim_bus_set_knob(uint8_t knob);
 uint8_t sim_bus_knob(void);
 haltz_bus_rate_t sim_bus_rate(void);

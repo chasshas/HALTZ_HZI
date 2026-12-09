@@ -26,7 +26,7 @@ shared/haltz_proto/    C11 shared library (frames, CRC-8, messages, the HALTZ VM
 firmware/cpu-s3/       PlatformIO, ESP-IDF, C
 firmware/io-esp32/     PlatformIO, ESP-IDF + Arduino + Bluepad32, C++ (from the Bluepad32 template)
 firmware/gpu-pico/     Pico SDK 2.x, C
-firmware/kbd-pico/     Pico SDK 2.x, C: the HZI+ matrix keyboard (Pico 2 W #2)
+firmware/kbd-pico/     Pico SDK 2.x, C: the HZI+ matrix keyboard module (Pico 2 W #2), a build option
 tools/                 host-side Python tools (GPU table generator, VM assembler hzasm, examples)
 docs/                  pointer to the design docs
 ```
@@ -331,7 +331,7 @@ python3 tools/test_hzasm.py
 
 ## HZI+, the exhibition build
 
-`docs/hziplus-v1.md` (design) and `docs/wiring-plus-v1.md` (knobs, LEDs, keyboard module). Built
+`docs/hziplus-v1.md` (design) and `docs/wiring-plus-v1.md` (knobs, LEDs, link bars). Built
 so far: every board's plus build. The S3 shows the launcher instead of the bring-up screen (no card
 slot, programs' saves in NVS) and reads the front panel: the CPU knob paces the VM (0-7 paused, STEP
 runs one instruction), 24 LEDs show the PC and the opcode (three 74HC595s). The GPU knob caps the
@@ -362,8 +362,22 @@ cmake --build firmware/gpu-pico/build-plus
 ~/.platformio-haltz-io/penv/bin/pio run -d firmware/io-esp32 -e esp32dev_plus -t upload
 ```
 
-The keyboard module (Pico 2 W #2, `docs/hziplus-v1.md` section 4) has its own firmware. It
+The keyboard is a Bluetooth keyboard, as on HZI (`docs/hziplus-v1.md` section 4, rev 8): pair it
+from the I/O board's USB console (`bt_scan on`, the keyboard in pairing mode; the pairing is kept).
+**Ctrl+Alt+Esc** (or the Application key) goes back to the launcher, **Ctrl+Alt+Backspace** (or
+Pause, or the S3's BOOT button) halts the program. On the S3's USB console the digits start programs
+and `h` `c` `n` `x` `d` drive the monitor; the console log is still printed there but not on the
+screen. Knob changes are printed on the consoles (`gpu: GPU knob ...`, `io: I/O knob ...`). The GPU's
+plus firmware is `firmware/gpu-pico/build-plus/haltz_gpu.uf2` (flash it as in the gpu-pico section).
+
+The matrix keyboard module (Pico 2 W #2) that HZI+ had until rev 7 turned out too awkward to use. It
+is kept as a build option: the I/O board's env `esp32dev_plus_kbd` runs its keyboard link (UART1,
+GPIO13 / GPIO4, reset on GPIO27) next to Bluetooth, and the keyboard has its own firmware, which
 replaces the debug probe firmware on that board:
+
+```bash
+~/.platformio-haltz-io/penv/bin/pio run -d firmware/io-esp32 -e esp32dev_plus_kbd -t upload
+```
 
 ```bash
 cmake -S firmware/kbd-pico -B firmware/kbd-pico/build -G Ninja
@@ -374,18 +388,12 @@ cmake --build firmware/kbd-pico/build
 ```
 
 Flash `firmware/kbd-pico/build/haltz_kbd.uf2` like the GPU's (BOOTSEL, or picotool). Its USB
-console: `s` scan and link statistics, `k` the key state. PC tests of its key logic:
+console: `s` scan and link statistics, `k` the key state; its HALT and MENU keys send Pause and
+Application. PC tests of its key logic:
 
 ```bash
 cmake -S firmware/kbd-pico/test -B build-kbd-test && cmake --build build-kbd-test && ./build-kbd-test/kbd_keys_tests
 ```
-
-The GPU's plus firmware is `firmware/gpu-pico/build-plus/haltz_gpu.uf2` (flash it as in the
-gpu-pico section). The I/O board's plus build also runs the keyboard link (UART1, GPIO13 / GPIO4,
-reset on GPIO27). Keyboard: HALT halts the program (like Ctrl+Alt+Backspace), MENU goes back to
-the launcher. On the S3's USB console the digits start programs and `h` `c` `n` `x` `d`
-drive the monitor; the console log is still printed there but not on the screen. Knob changes are
-printed on the consoles (`gpu: GPU knob ...`, `io: I/O knob ...`).
 
 ## Simulator (no boards needed)
 
@@ -415,7 +423,7 @@ areas live in memory, or in a file with `-s saves.bin` (kept between runs).
 
 | PC | HALTZ |
 |---|---|
-| keyboard | the Bluetooth keyboard (Ctrl+Option+Backspace halts) |
+| keyboard | the Bluetooth keyboard (Ctrl+Option+Backspace halts, Ctrl+Option+Esc or the Menu key: back to the launcher) |
 | F12, held | BOOT button: halt, the monitor shows (C continue, N step, X end) |
 | left mouse button, dragged | thumbstick, from the screen's centre (80 pixels = full) |
 | right mouse button | stick click |
@@ -428,7 +436,7 @@ The VM runs at the Mac's speed (much faster than the S3 will) and the panel at 6
 use it to check behaviour, not timing. Options: `-z N` window scale, `-m` no sound, and for
 scripts `-H` (no window, no sound), `-k TEXT` (type keys), `-f N` (quit after N frames),
 `-o shot.png` (save the screen at the end; `\034` `\035` `\036` `\037` in `-k` are the arrows
-right, left, up, down), `-s saves.bin` (save areas), `-c N` (the HZI+
+right, left, up, down, `\002` Ctrl+Alt+Esc and `\003` Ctrl+Alt+Backspace), `-s saves.bin` (save areas), `-c N` (the HZI+
 CPU knob, 0-255; F5 / F6 turn it in the window, F7 or `S` in the terminal is STEP), `-b N` (the
 bus knob; F8 / F9; below 240 frames take their real time on the wires), `-a I[:R]`
 (attract mode after I seconds without input, each demo R seconds; `\001` in `-k` waits a
@@ -441,8 +449,8 @@ python3 tools/test_hzsim.py
 
 ## Flashing the debug probe (Pico 2 W #2)
 
-On HZI+ Pico #2 is the keyboard instead (`firmware/kbd-pico`, see the HZI+ section); flash this
-only while you need the probe.
+HZI+ uses a Bluetooth keyboard, so Pico #2 can stay the probe. Only the keyboard module option
+(`firmware/kbd-pico`, see the HZI+ section) turns it into the keyboard.
 
 1. Download the Pico 2 build of debugprobe (`debugprobe_on_pico2.uf2`) from the
    [Raspberry Pi debugprobe releases](https://github.com/raspberrypi/debugprobe/releases).

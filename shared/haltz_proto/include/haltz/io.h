@@ -72,7 +72,7 @@ enum {
     HALTZ_KEY_F1 = 0x3A,
     HALTZ_KEY_F10 = 0x43,
     HALTZ_KEY_F12 = 0x45,
-    HALTZ_KEY_PAUSE = 0x48, /* HALT: halts the running program (HZI+ HALT key) */
+    HALTZ_KEY_PAUSE = 0x48, /* HALT: halts the running program (like Ctrl+Alt+Backspace) */
     HALTZ_KEY_INSERT = 0x49,
     HALTZ_KEY_HOME = 0x4A,
     HALTZ_KEY_PAGE_UP = 0x4B,
@@ -83,7 +83,7 @@ enum {
     HALTZ_KEY_LEFT = 0x50,
     HALTZ_KEY_DOWN = 0x51,
     HALTZ_KEY_UP = 0x52,
-    HALTZ_KEY_MENU = 0x65, /* "Application": HZI+ MENU key, back to the launcher */
+    HALTZ_KEY_MENU = 0x65, /* "Application": MENU, back to the launcher (or Ctrl+Alt+Esc) */
 };
 
 /* IO_STICK buttons */

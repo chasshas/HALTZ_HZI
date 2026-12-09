@@ -51,15 +51,18 @@ extern "C" {
 #define HALTZ_LEDS_IO_KEY    0x20u /* a key is held (any keyboard) */
 #define HALTZ_LEDS_IO_KNOB   0x40u /* the knob is turning (held) */
 #define HALTZ_LEDS_IO_BT     0x80u /* a Bluetooth device is connected */
-#define HALTZ_LEDS_IO_OUT   1 /* chip 1: sound, links, the keyboard's sticky keys */
+#define HALTZ_LEDS_IO_OUT   1 /* chip 1: sound, links, the keyboard */
 #define HALTZ_LEDS_IO_VOICE_A 0x01u /* voice A sounding */
 #define HALTZ_LEDS_IO_VOICE_B 0x02u /* voice B sounding */
 #define HALTZ_LEDS_IO_CPU     0x04u /* the CPU link is up (the S3's HELLO came) */
-#define HALTZ_LEDS_IO_KBD     0x08u /* the keyboard link is up */
-#define HALTZ_LEDS_IO_KB_KEYS 0x10u /* KB_KEYS came (held) */
-#define HALTZ_LEDS_IO_SHIFT   0x20u /* sticky Shift waits for the next key */
-#define HALTZ_LEDS_IO_CTRL    0x40u /* sticky Ctrl */
-#define HALTZ_LEDS_IO_FN      0x80u /* sticky Fn */
+/* Bits 3-7 follow the keyboard. HZI+ (rev 8) uses a Bluetooth keyboard; the matrix keyboard
+ * module is a build option (HALTZ_KBD_MODULE): the meaning with it is given second. */
+#define HALTZ_LEDS_IO_KBD     0x08u /* a Bluetooth keyboard is connected / the keyboard link is up */
+#define HALTZ_LEDS_IO_KB_KEYS 0x10u /* a key report came (held): Bluetooth report / KB_KEYS */
+#define HALTZ_LEDS_IO_SHIFT   0x20u /* Shift held / sticky Shift waits for the next key */
+#define HALTZ_LEDS_IO_CTRL    0x40u /* Ctrl held / sticky Ctrl */
+#define HALTZ_LEDS_IO_ALT     0x80u /* Alt (Option) held; with the module: sticky Fn */
+#define HALTZ_LEDS_IO_FN      HALTZ_LEDS_IO_ALT
 
 #define HALTZ_LEDS_MAX_CHIPS 3
 #define HALTZ_LEDS_HOLD_MS   80u /* a short event stays lit this long, so the eye sees it */

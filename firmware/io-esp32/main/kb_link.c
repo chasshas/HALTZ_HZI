@@ -14,7 +14,7 @@
 
 #include "board_pins.h"
 
-#if HALTZ_PLUS
+#if HALTZ_PLUS && HALTZ_KBD_MODULE
 
 #include "driver/gpio.h"
 #include "driver/uart.h"
@@ -386,7 +386,7 @@ void kb_link_get_stats(kb_link_stats_t *out) {
     portEXIT_CRITICAL(&s_mux);
 }
 
-#else /* the original build: no keyboard link */
+#else /* the original build, and HZI+ with the Bluetooth keyboard: no keyboard link */
 
 esp_err_t kb_link_start(void) {
     return ESP_OK;

@@ -270,8 +270,18 @@ void launcher_char(int ch) {
     }
 }
 
+/* MENU: the Application key, or Ctrl+Alt+Esc (most Bluetooth keyboards have no Application
+ * key; HZI+ uses a Bluetooth keyboard since rev 8). */
+static bool is_menu(const io_key_event_t *ev) {
+    if (ev->usage == HALTZ_KEY_MENU) {
+        return true;
+    }
+    return ev->usage == HALTZ_KEY_ESCAPE && (ev->modifiers & HALTZ_IO_MOD_CTRL) &&
+           (ev->modifiers & HALTZ_IO_MOD_ALT);
+}
+
 bool launcher_menu_key(const io_key_event_t *ev) {
-    if (ev == NULL || ev->usage != HALTZ_KEY_MENU) {
+    if (ev == NULL || !is_menu(ev)) {
         return false;
     }
     if (!ev->down) {

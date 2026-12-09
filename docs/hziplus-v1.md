@@ -1,8 +1,12 @@
 # HZI+ v1: the exhibition build of HALTZ (proposal)
 
-Status: draft, rev 7, 2026-12-09. **All the software is written** (PC tests and hzsim pass, every
+Status: draft, rev 8, 2026-12-10. **All the software is written** (PC tests and hzsim pass, every
 firmware builds); **none of it has run on the boards yet**. What is left: the hardware (build
 order step 6), the HDMI bring-up, and the board checks in section 8.
+Rev 8: the keyboard is a **Bluetooth keyboard** again (section 4): the matrix keyboard module was
+too awkward to use. It stays in the code as a build option (`esp32dev_plus_kbd`, `firmware/kbd-pico`).
+MENU = Ctrl+Alt+Esc, HALT = Ctrl+Alt+Backspace; the I/O module's keyboard LEDs follow the Bluetooth
+keyboard; the keyboard knob, the keyboard link and its link bar are gone; Pico 2 W #2 is free again.
 Rev 7: fifteen more show programs (section 6, item 5: BLOCKS, BUNKER, SHADOW, VOXEL and more),
 launcher up to 40 programs (four pages), attract mode takes turns with 23 demos.
 Rev 6: three 3D games (RACER, MAZE3D, METEOR: section 6, item 5); attract mode takes turns
@@ -21,10 +25,11 @@ them). SPEED carries a step time (interval_ms), and the S3 adds it to its deadli
 Decided 2026-12-09: HALTZ goes on show. The exhibition version is called **HZI+**. It keeps the
 four boards and the protocol rules, and adds what a visitor needs to *see* the computer work:
 1. No cartridges: every program is built into the S3's flash.
-2. The computer is split into modules you can point at: CPU, GPU, I/O, keyboard.
+2. The computer is split into modules you can point at: CPU, GPU, I/O, and the keyboard.
 3. LEDs on the wires between the modules, and a speed knob on every module, so a visitor can
    slow one module down and watch what it does (down to single bits on the wires).
-4. A wired keyboard made of three 4x4 key matrices plus loose push buttons.
+4. ~~A wired keyboard made of three 4x4 key matrices plus loose push buttons.~~ Rev 8: a Bluetooth
+   keyboard, as on HZI (section 4). The matrix keyboard is a build option.
 
 Decisions taken with the user:
 - The wire LEDs show **real bits**: the bus can go slow enough (a few bits per second) to follow
@@ -33,7 +38,11 @@ Decisions taken with the user:
   original) still builds and runs unchanged; HZI+ is a build variant, not a fork.
 - Keypads on hand: two tact-switch modules and one membrane pad, all plain 8-pin 4x4 matrices
   without diodes, plus about 20 loose tact switches.
-- Keyboard controller board: **Pico 2 W #2** (decided 2026-12-09, section 4).
+- Keyboard controller board: **Pico 2 W #2** (decided 2026-12-09, section 4). Rev 8: only with the
+  keyboard module option; otherwise Pico #2 is the debug probe again.
+- Rev 8 (2026-12-10): **back to a Bluetooth keyboard.** On the matrix pads (stiff tact switches,
+  sticker labels, sticky modifiers, one key at a time) the programs and games were too awkward to
+  play.
 
 ## 0. Feasibility in short
 | Change | Verdict | Why |
@@ -41,7 +50,7 @@ Decisions taken with the user:
 | No cartridges | Easy | `vm_builtin.c` (written by `tools/gen_vm_builtin.py`) already builds whole program images into the firmware. A launcher menu replaces the card slot; saves go to NVS, so the LittleFS download is not needed. The RC522's five S3 pins come free. |
 | Modules | Easy, mostly mechanical | The firmware is already one project per board. A module is a board plus its knob, LEDs, label and connectors. |
 | Wire LEDs + speed knobs | Doable, the biggest job | Today's link health checks reset a peer that is slow (GPU: BUSY 200 ms, no STATUS 1 s, no FRAME 500 ms; I/O: nothing for 1.5 s). Slowing a module on purpose needs protocol v5, so all boards get re-flashed. The S3's hardware SPI can't go below about 78 kHz (register check below), so visible bits need bit-banging. |
-| Matrix keyboard | Doable, needs one more board | The I/O ESP32 has 8 free pins; 48 keys as 4 rows x 12 columns need 16. A keyboard module scans the keys and talks to the I/O board, which forwards the keys as the usual IO_KEYS: the S3 doesn't change. |
+| Matrix keyboard (rev 8: an option, replaced by the Bluetooth keyboard) | Doable, needs one more board | The I/O ESP32 has 8 free pins; 48 keys as 4 rows x 12 columns need 16. A keyboard module scans the keys and talks to the I/O board, which forwards the keys as the usual IO_KEYS: the S3 doesn't change. |
 
 S3 SPI clock limit: `SPI_CLKDIV_PRE` is 4 bits (divide by up to 16) and `SPI_CLKCNT_N` 6 bits
 (up to 64), so the slowest hardware clock is 80 MHz / 1024, about 78 kHz (ESP-IDF register header
@@ -49,8 +58,9 @@ S3 SPI clock limit: `SPI_CLKDIV_PRE` is 4 bits (divide by up to 16) and `SPI_CLK
 
 ## 1. Build variant
 - S3: PlatformIO env `cpu_plus` (extends `cpu`) with `-DHALTZ_PLUS=1` (built 2026-12-09).
-- Pico GPU: CMake option `HALTZ_PLUS` (OFF by default). I/O ESP32: env `io_plus`.
-  Keyboard: its own firmware (section 4), only used by HZI+.
+- Pico GPU: CMake option `HALTZ_PLUS` (OFF by default). I/O ESP32: env `esp32dev_plus` (the
+  Bluetooth keyboard), or `esp32dev_plus_kbd` (`-DHALTZ_KBD_MODULE=1`: the keyboard module's link
+  too). Keyboard module: its own firmware (section 4), only with that option.
 - Banner and boot screen say "HZI+" in the plus build. `HALTZ_PROTO_VERSION` is shared, so once
   v5 lands both builds speak v5.
 
@@ -85,23 +95,53 @@ Built 2026-12-09 (runs in hzsim; not yet run on the board).
 | CPU | ESP32-S3 | power button, CPU speed knob, bus speed knob, front panel (24 LEDs: PC and opcode), STEP button, RUN/HALT LED |
 | GPU | Pico 2 W #1 | TFT, HDMI out, GPU speed knob, 16 LEDs (receive ring, activity) |
 | I/O | ESP32 DevKit V1 | thumbstick, knob (stays a program input), RGB LED, two buzzers, I/O speed knob, 16 LEDs (inputs, sound, links, sticky keys) |
-| Keyboard | Pico 2 W #2 | three key pads, loose keys, scan speed knob |
+| Keyboard | a Bluetooth keyboard (rev 8) | no board of its own: it pairs with the I/O board; its LEDs are on the I/O module |
 - Each module sits on its own base plate with a printed label. Links between modules are cables
   with keyed connectors; every cable carries GND (wiring-v1 rule 2 still holds: all grounds joined).
 - A **link bar** sits in the middle of each cable: a strip of perfboard with one LED and resistor
   per signal and the signal names printed next to them (circuits: wiring-plus-v1.md).
-- LED colours per link: GPU link yellow, I/O link green, keyboard link orange, reset lines red (no blue or white: they need about 3 V and stay dark on 3.3 V signals).
+- LED colours per link: GPU link yellow, I/O link green, keyboard link orange (module option only), reset lines red (no blue or white: they need about 3 V and stay dark on 3.3 V signals).
 - Power: one powered USB hub with a single switch (wiring-v1 rule 1 still holds: never join VBUS).
 
-## 4. Keyboard module
-### Board
+## 4. Keyboard
+### Bluetooth keyboard (rev 8, the HZI+ keyboard)
+Decided 2026-12-10: the matrix keyboard below was built and tried, and it was too awkward to use,
+so HZI+ goes back to a Bluetooth keyboard, as on HZI. Nothing new on the S3's side: keys come in
+IO_KEYS as always (`io_keys.c`).
+- **Pairing**: the I/O board's Bluepad32, as on HZI. I/O console `bt_scan on`, the keyboard in
+  pairing mode; the pairing is kept in flash (`bt_forget` clears it). More than one keyboard may be
+  paired: their keys are merged.
+- **Which keyboard**: one with Esc, arrows and a Backspace that is easy to find. Most have no
+  Application or Pause key, so:
+  - **HALT** = **Ctrl+Alt+Backspace** (Pause still works). The S3's BOOT button halts too.
+  - **MENU** = **Ctrl+Alt+Esc** (the Application key still works): `launcher_menu_key()`. The
+    launcher's help lines say both.
+- **Module LEDs**: chip 1 of the I/O strip, bits 3-7 follow the Bluetooth keyboard: keyboard
+  connected, a key report came (held 80 ms), Shift held, Ctrl held, Alt held
+  (`haltz/leds_plus.h`, `io_link.c`). A visitor pressing Ctrl+Alt sees two lamps light before
+  the third key.
+- **Bus knob**: Bluetooth is no wire. A key reaches the I/O board at full speed and slows down
+  only on the I/O link; BUS DEMO's path is key -> radio -> I/O -> I/O link -> CPU -> GPU link ->
+  screen.
+- **Gone with the module**: the keyboard's scan knob (four knobs now), the keyboard link and its
+  link bar, the matrix LEDs, the sticky Shift / Ctrl / Fn. Freed: Pico 2 W #2 (back to the debug
+  probe), ESP32 GPIO13, GPIO4 and GPIO27.
+- **At the show**: a Bluetooth keyboard sleeps after some minutes without a key; the first key
+  wakes it and it reconnects (that key may be lost). Fresh batteries (or a keyboard that charges
+  over USB from the hub), and tie it to the table.
+- **The option**: env `esp32dev_plus_kbd` and `haltz_kbd.uf2` bring the matrix keyboard back as
+  described below; then both keyboards work at once (merged).
+
+### Option: the matrix keyboard module (rev 2-7)
+Kept in the code as a build option (`HALTZ_KBD_MODULE`), not used by HZI+ since rev 8.
+#### Board
 **Pico 2 W #2** (decided 2026-12-09). 3.3 V logic, 26 GPIOs, 3 ADC inputs, Pico SDK already in the repo.
 At the exhibition it isn't needed as a debug probe; during development Pico #1 can be flashed by
 UF2 as now. (Considered: the Arduino UNO (20 pins: 16 for the matrix leaves room for only two loose
 keys, and its 5 V TX needs a 1 k / 2 k divider into the ESP32). The WEMOS D1 R1 (ESP8266) and
 micro:bit don't have enough easy pins.)
 
-### Matrix
+#### Matrix
 - The three pads become one matrix of **4 rows x 12 columns**: each pad's row pins are joined
   to the other pads' row pins; each pad keeps its own 4 columns. 16 pins, 48 keys.
 - Scanning: one column at a time is driven LOW, the others are released (input); rows are inputs
@@ -121,7 +161,7 @@ micro:bit don't have enough easy pins.)
   Ctrl+Alt+Backspace (that combo still works on a Bluetooth keyboard). MENU sends HID
   **Application** (0x65): the launcher ends the program and shows the list (`launcher_menu_key()`).
 
-### Layout (48 matrix keys + 6 loose keys)
+#### Layout (48 matrix keys + 6 loose keys)
 - Membrane pad (printed 1 2 3 A / 4 5 6 B / 7 8 9 C / * 0 # D): digits where they are printed;
   A B C D = up / down / left / right; * = Esc; # = Enter.
 - Tact pad 1 and 2 (32 keys): the 26 letters, then Backspace, Tab, `.`, `,`, `-`, `/`. Labels are
@@ -136,13 +176,14 @@ micro:bit don't have enough easy pins.)
   it back; held with a key they work as usual). Easier for visitors, who press one key at a time.
 - At most 10 keys go out at once (IO_KEYS); HALT first, so it always gets through.
 
-### Keyboard link (keyboard -> I/O board)
+#### Keyboard link (keyboard -> I/O board)
 - UART at 115200 8N1, same frame format as every link (`SYNC 0xA5 | TYPE | LEN | PAYLOAD | CRC8`),
   keyboard TX -> ESP32 UART1 RX. A second wire back (ESP32 TX -> keyboard RX) carries the I/O
   board's HELLO (and LINK_RATE later); the I/O board resets the keyboard (ESP32 GPIO27 -> Pico
   RUN, open-drain). Constants and KB_STATUS: `shared/haltz_proto/include/haltz/kbd.h`.
 - Built: keyboard side `firmware/kbd-pico` (Pico SDK, `haltz_kbd.uf2`; console on its USB port:
-  `s` stats, `k` key state); I/O side `firmware/io-esp32/main/kb_link.c` (plus build only):
+  `s` stats, `k` key state); I/O side `firmware/io-esp32/main/kb_link.c` (env
+  `esp32dev_plus_kbd` only):
   HELLO every 100 ms until the keyboard answers, reset after 1.5 s of silence, keyboard missing
   after 3 tries (retried every 10 s). Its keys are merged ahead of the Bluetooth slots, and IO_STATUS
   says "keyboard" while the link is up.
@@ -156,7 +197,7 @@ micro:bit don't have enough easy pins.)
 - The S3 sees keys exactly as before: `io_keys.c` and VM programs don't change.
 
 ## 5. Speed knobs and visible links
-### Five knobs
+### Five knobs (four since rev 8)
 Each knob is read by its own module and sets that module's "clock". All are 10 k pots on an ADC
 input, read as 0-255 with the same smoothing as the existing knob. Curves are logarithmic.
 | Knob | Read by | What it slows | Range |
@@ -164,7 +205,7 @@ input, read as 0-255 with the same smoothing as the existing knob. Curves are lo
 | CPU | S3 | VM instructions per second | 0-7: paused (STEP runs one instruction); then 1 to 100 000 ips; 248-255: full speed |
 | GPU | Pico #1 | frames per second (each PRESENT is held until its time) | 0-7: 0.5 fps; then 0.5 to 60 fps; 248-255: no cap |
 | I/O | ESP32 | input sampling (stick, knob, buttons), tune tempo, LED pattern speed | 2 % to 100 %: input every 500 ms to 10 ms, tunes at 1/10 to 1x |
-| Keyboard | keyboard | column steps per second | 2 to 2 000 per s (full: one whole scan per 6 ms) |
+| Keyboard (module option only) | keyboard | column steps per second | 2 to 2 000 per s (full: one whole scan per 6 ms) |
 | Bus | S3 | bit rate of the GPU, I/O and keyboard links | see below |
 The original knob on the I/O board (GPIO36) keeps its job as a program input (paddle, volume).
 All boards turn knob positions into speeds with one function, `haltz_knob_curve()`
@@ -185,8 +226,8 @@ What a visitor sees:
   also fills the GPU's receive ring: BUSY lights up. Sound and keys still work, because they don't
   go through the GPU.
 - I/O slow: the stick lags, tunes play slower.
-- Keyboard slow: the column LEDs walk across the matrix; pressing a key lights its row only when
-  the scan reaches its column.
+- Keyboard slow (module option): the column LEDs walk across the matrix; pressing a key lights its
+  row only when the scan reaches its column.
 
 ### Bus knob: three ranges
 | Range | Knob | GPU link (SPI) | I/O and keyboard links (UART) | What the LEDs show |
@@ -194,10 +235,11 @@ What a visitor sees:
 | FAST | 240-255 | 10 MHz (as now) | 115 200 baud | steady glow while busy |
 | SLOW | 120-239 | 78 kHz .. 5 MHz, hardware | 1 200 .. 57 600 baud, hardware | flicker per message |
 | VISIBLE | 0-119 | 2 .. 50 bit/s, S3 bit-bangs SCK/MOSI/CS and reads MISO | 2 .. 50 bit/s, software UART at both ends | every bit |
-- The keyboard link follows the I/O link: the I/O board passes the rate on.
+- The keyboard link (module option) follows the I/O link: the I/O board passes the rate on. The
+  Bluetooth keyboard has no wire: its keys slow down only on the I/O link.
 - At VISIBLE speed a normal frame takes minutes. A built-in **BUS DEMO** program sends tiny
-  messages only (one character per key, one beep), so the whole path key -> keyboard link -> I/O ->
-  CPU -> GPU link -> screen can be followed by eye.
+  messages only (one character per key, one beep), so the whole path key -> I/O -> I/O link ->
+  CPU -> GPU link -> screen can be followed by eye (with the module: the keyboard link first).
 - **Built 2026-12-09 (PC tests and hzsim; the board code compiles but has never run):**
   - Shared, platform-free (`haltz_proto`, tested in `haltz_proto_tests`): `haltz/linkrate.h`
     (the knob is read in steps of 8, 15 steps per range, geometric; `haltz_lr_t`, the switch,
@@ -220,8 +262,8 @@ What a visitor sees:
     I/O `kb_link.c` and the keyboard (`kbd-pico`, software UART on a repeating timer) do the same
     on the keyboard link. The GPU only prints the new rate.
   - hzsim (`sim_bus.c`): `-b N`, F8 / F9; every frame takes its time on its wire (one frame after
-    the other), the VM waits for its drawing and sound, keys arrive after the keyboard and I/O
-    links; the second line under the screen shows the four wires' bits (G O I K).
+    the other), the VM waits for its drawing and sound, keys arrive after the I/O link (the
+    Bluetooth keyboard); the second line under the screen shows the three wires' bits (G O I).
 
 ### Protocol v5 (shared by every link)
 1. `LINK_RATE` (0x04, master -> peer, 5 bytes: `mode` 0 FAST / 1 SLOW / 2 VISIBLE, `bits_per_s`
@@ -281,8 +323,10 @@ on inside it. A signal on a wire gets its LED on the wire (link bars, buzzers, k
 inside a chip goes out through a 74HC595 chain on three pins. **Built**: the bit meanings in
 `haltz/leds_plus.h` (one place for firmware, hzsim and labels, PC test `module LEDs` in
 `haltz_proto_tests`); S3 `panel.c`, GPU `gpu_leds.c`, I/O `io_leds.c` + `io_link.c`
-(plus builds only); hzsim draws all of them. The keyboard's sticky Shift / Ctrl / Fn travel in
-KB_STATUS's flags (bits 1-3, sent at once on a change) to the I/O module's LEDs: no length change.
+(plus builds only); hzsim draws all of them. Rev 8: the I/O strip's keyboard LEDs follow the
+Bluetooth keyboard (connected, report came, Shift / Ctrl / Alt held). With the module option the
+keyboard's sticky Shift / Ctrl / Fn travel in KB_STATUS's flags (bits 1-3, sent at once on a
+change) to the same LEDs: no length change.
 Wiring, chips and the bit table: wiring-plus-v1.md "Module LEDs".
 
 ## 6. More for the exhibition
@@ -351,7 +395,8 @@ In order of value:
 
    PC tests: `tools/test_hzsim.py` runs each one and checks its screen.
 6. **Visitor-proof**: no flash-writing keys in the plus build; the power button turns off only on a
-   long press; HALT and MENU always bring back the launcher.
+   long press; MENU (Ctrl+Alt+Esc) always brings back the launcher, HALT (Ctrl+Alt+Backspace)
+   stops a program to look inside.
 
 ## 7. Build order
 Each step is tested on the PC first (hzsim, PC tests), then on the boards.
@@ -361,6 +406,8 @@ Each step is tested on the PC first (hzsim, PC tests), then on the boards.
    **Done 2026-12-09.**
 4. Keyboard module: firmware (scanner and ghost check tested on the PC), keyboard link, I/O board
    merge. **Done 2026-12-09** (PC test `kbd_keys_tests`; hzsim: `-k` with `\016` MENU, `\017` HALT).
+   **Rev 8**: replaced by the Bluetooth keyboard, kept as an option (hzsim: `\002` Ctrl+Alt+Esc,
+   `\003` Ctrl+Alt+Backspace).
 5. Bus knob: SLOW (hardware clock steps), then VISIBLE (bit-banged SPI, software UARTs), LINK_RATE
    and fallback. **Written 2026-12-09** (PC tests, hzsim `-b`; not run on the boards).
 6. Hardware: link bars, knobs, front panel, base plates, hub, 595 strips.
@@ -374,31 +421,36 @@ Each step is tested on the PC first (hzsim, PC tests), then on the boards.
   end without a link reset; BUS DEMO followed end to end at VISIBLE speed; one hour unattended.
 
 ### Board checklist (everything below was written without the boards)
-Flash all four boards together (protocol v5 and the new LINK_RATE). Go in this order; each line
+Flash all three boards together (protocol v5 and the new LINK_RATE; with the keyboard module option, all four). Go in this order; each line
 says what to look for, and where to look if it doesn't work.
 1. **HZI first, then HZI+.** Original builds (`cpu`, `esp32dev`, GPU `build`): the bring-up
    screen, GPU stress test PASS at 10 MHz, I/O keys `i p b l`. The power button: a short press
    shows "Goodbye." and sleeps; a press wakes it (`power.c`; GPIO16 must be an RTC pin). Then the
-   plus builds (`cpu_plus`, `esp32dev_plus`, GPU `build-plus`, `haltz_kbd.uf2`).
+   plus builds (`cpu_plus`, `esp32dev_plus`, GPU `build-plus`).
 2. **Launcher and status line** (no knobs wired: the ADC pins float, so wire the knobs or expect
    odd speeds). The bottom row shows `CPU full GPU ..fps I/O full BUS fast`. Leave it 2 minutes:
    attract mode, any key back.
-3. **RUN/HALT LED**: blue at the launcher, green running, red after HALT. Nothing: the board is a
+3. **Bluetooth keyboard**: pair it (I/O console `bt_scan on`); Ctrl+Alt+Backspace halts a program,
+   Ctrl+Alt+Esc brings back the list; the I/O strip's keyboard LEDs (connected, report, Shift Ctrl
+   Alt). Leave it alone until it sleeps: a key wakes it and it reconnects.
+4. **RUN/HALT LED**: blue at the launcher, green running, red after HALT. Nothing: the board is a
    v1.1 (`-DPIN_RGB_LED=38`).
-4. **595 strips** one module at a time: the CPU strip counts the PC at a slow CPU knob; the GPU's
+5. **595 strips** one module at a time: the CPU strip counts the PC at a slow CPU knob; the GPU's
    ring bar fills while CUBE3D draws, its activity LEDs flicker; the I/O strip follows the stick.
    An LED that is wrong but steady: check the strip order (chip 0 is wired to the board).
-5. **Knobs**: each end to end, no link reset (the S3 console prints resets).
-6. **Bus knob, SLOW** (120-239): the console prints `gpu: link SLOW` and `io: link rate SLOW`,
-   the I/O board `io: link rate`, the keyboard `link: rate`. Keys and drawing still work, slower.
+6. **Knobs**: each end to end, no link reset (the S3 console prints resets).
+7. **Bus knob, SLOW** (120-239): the console prints `gpu: link SLOW` and `io: link rate SLOW`,
+   the I/O board `io: link rate`. Keys and drawing still work, slower.
    Back to 255: FAST again without a reset.
-7. **Bus knob, VISIBLE** (0-119): start BUSDEMO at FAST, then turn it down. The link bar LEDs show
+8. **Bus knob, VISIBLE** (0-119): start BUSDEMO at FAST, then turn it down. The link bar LEDs show
    bits; one key takes seconds per link. If a link resets: watch for `back to FAST` (fallback):
-   the soft UART's timing (`haltz_esp_uart.c`, the keyboard's repeating timer) or the Pico's SPI
+   the soft UART's timing (`haltz_esp_uart.c`) or the Pico's SPI
    slave at a few Hz (the GPU prints `the S3 now clocks the link at ...`).
-8. **One hour unattended** in attract mode, then the GPU stress test with the link bars fitted.
+9. **One hour unattended** in attract mode, then the GPU stress test with the link bars fitted.
 
 ## 9. Open questions
-1. (Answered: the keyboard board is Pico 2 W #2.)
+1. (Answered: the keyboard board is Pico 2 W #2. Rev 8: only with the keyboard module option.)
 2. (Answered 2026-12-09: the bus knob is a knob of its own, GPIO2.)
 3. (Answered 2026-12-09: both, PC and opcode, through 595s.)
+4. Rev 8: MENU and HALT as big buttons of their own on the CPU module (spare S3 pins, GPIO39 / 40),
+   for visitors who don't know the key combos? Not decided.

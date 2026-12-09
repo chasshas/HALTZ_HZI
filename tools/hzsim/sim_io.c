@@ -29,7 +29,8 @@ static uint32_t s_audio_frac; /* sim_io_audio: samples into the current millisec
 static double s_phase[HALTZ_IO_VOICES];
 static uint32_t s_tx_frames, s_rx_frames; /* what the link would have carried */
 static uint64_t s_tx_bytes;
-static haltz_leds_hold_t s_hold; /* knob turning (haltz/leds_plus.h) */
+static haltz_leds_hold_t s_hold;     /* knob turning (haltz/leds_plus.h) */
+static haltz_leds_hold_t s_hold_out; /* a keyboard report came (chip 1's KB_KEYS) */
 
 void sim_io_init(void) {
     seq_init(&s_seq);
@@ -114,6 +115,7 @@ void sim_io_set_keys(const haltz_io_keys_t *keys) {
     pthread_mutex_lock(&s_lock);
     s_in.keys = *keys;
     s_rx_frames++; /* IO_KEYS */
+    haltz_leds_hold_hit(&s_hold_out, HALTZ_LEDS_IO_KB_KEYS, sim_ms(), HALTZ_LEDS_HOLD_MS);
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -221,8 +223,13 @@ void sim_io_leds(uint8_t chips[HALTZ_LEDS_IO_CHIPS]) {
     if (s_in.devices != 0) {
         in |= HALTZ_LEDS_IO_BT;
     }
+    /* the PC keyboard is the Bluetooth keyboard: always connected; Shift / Ctrl / Alt held */
+    uint8_t out = HALTZ_LEDS_IO_CPU | HALTZ_LEDS_IO_KBD; /* the link is always up here */
+    out |= haltz_leds_hold_bits(&s_hold_out, sim_ms()) & HALTZ_LEDS_IO_KB_KEYS;
+    out |= (s_in.keys.modifiers & HALTZ_IO_MOD_SHIFT) ? HALTZ_LEDS_IO_SHIFT : 0;
+    out |= (s_in.keys.modifiers & HALTZ_IO_MOD_CTRL) ? HALTZ_LEDS_IO_CTRL : 0;
+    out |= (s_in.keys.modifiers & HALTZ_IO_MOD_ALT) ? HALTZ_LEDS_IO_ALT : 0;
     pthread_mutex_unlock(&s_lock);
-    uint8_t out = HALTZ_LEDS_IO_CPU; /* the link is always up here; no matrix keyboard */
     out |= hz[0] ? HALTZ_LEDS_IO_VOICE_A : 0;
     out |= hz[1] ? HALTZ_LEDS_IO_VOICE_B : 0;
     chips[HALTZ_LEDS_IO_IN] = in;

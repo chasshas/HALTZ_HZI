@@ -1,7 +1,8 @@
 /*
- * HALTZ I/O: the link to the HZI+ matrix keyboard (Pico 2 W #2) on UART1, haltz/kbd.h and
- * docs/hziplus-v1.md section 4. Only the plus build (HALTZ_PLUS) starts it; otherwise every
- * function here answers "no keyboard".
+ * HALTZ I/O: the link to the HZI+ matrix keyboard module (Pico 2 W #2) on UART1, haltz/kbd.h
+ * and docs/hziplus-v1.md section 4. Since rev 8 HZI+ uses the Bluetooth keyboard: the module
+ * is an option, built only with HALTZ_PLUS and HALTZ_KBD_MODULE (env esp32dev_plus_kbd).
+ * Otherwise every function here answers "no keyboard".
  */
 #ifndef HALTZ_IO_KB_LINK_H
 #define HALTZ_IO_KB_LINK_H
@@ -16,6 +17,11 @@
 
 #ifdef __cplusplus
 extern "C" {
+#endif
+
+/* 1: the plus build also runs the matrix keyboard module's link (UART1, GPIO13 / 4 / 27). */
+#ifndef HALTZ_KBD_MODULE
+#define HALTZ_KBD_MODULE 0
 #endif
 
 typedef struct {

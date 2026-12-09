@@ -3,8 +3,7 @@
  * SLOW and VISIBLE every frame takes its real time on its wire: each link is one wire that
  * sends one frame after the other, so a frame waits for the ones before it. The VM's drawing
  * and sound calls wait until their frame has arrived (what the S3 driver does when its buffers
- * are full); keys from the keyboard arrive at the S3 after the keyboard link and then the I/O
- * link. The wires' current bits are kept for the LEDs under the screen.
+ * are full); keys from the (Bluetooth) keyboard arrive at the S3 after the I/O link. The wires' current bits are kept for the LEDs under the screen.
  *
  * The launcher's own drawing (the main thread) doesn't wait: the window must stay alive.
  */
@@ -36,7 +35,7 @@ static bool s_rate_ok;
 static wire_t s_wires[SIM_BUS_WIRES];
 static uint64_t s_bytes[SIM_BUS_WIRES];
 
-static const bool k_spi[SIM_BUS_WIRES] = {true, false, false, false};
+static const bool k_spi[SIM_BUS_WIRES] = {true, false, false};
 
 static haltz_bus_rate_t rate_locked(void) {
     if (!s_rate_ok) {

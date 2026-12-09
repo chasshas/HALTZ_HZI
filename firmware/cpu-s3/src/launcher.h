@@ -7,8 +7,8 @@
  * program with that number on the page shown. More programs than fit on one screen: the list
  * has pages (up to 10 programs each, fewer when the help lines need the rows); left / right and
  * PgUp / PgDn turn the page, and up / down go on to the next page at the ends. After a program ends its last picture stays with a line at the
- * bottom until a key brings the list back. MENU (HID Application, the HZI+ keyboard's MENU key)
- * at any time: the program ends and the list comes back at once.
+ * bottom until a key brings the list back. MENU (HID Application, or Ctrl+Alt+Esc on a keyboard
+ * without that key) at any time: the program ends and the list comes back at once.
  *
  * HZI+ (docs/hziplus-v1.md section 6):
  *   - The bottom row of the list is the status line (launcher_status(), from status_line.c);
@@ -64,7 +64,7 @@ bool launcher_start(size_t i);
 /* A key from the keyboard while no program is active. */
 void launcher_key(const io_key_event_t *ev);
 
-/* The MENU key: ends a running or halted program and shows the list right away; on the
+/* The MENU key (Application, or Ctrl+Alt+Esc): ends a running or halted program and shows the list right away; on the
  * "ended" screen shows the list. True if ev is MENU (down or up): the caller passes it on to
  * nobody else. Call it first for every key, program running or not. */
 bool launcher_menu_key(const io_key_event_t *ev);

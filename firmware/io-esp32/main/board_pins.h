@@ -26,7 +26,8 @@
 #define PIN_KNOB 36 /* ADC1_CH0 (SENSOR_VP), input only */
 /* HZI+: the I/O speed knob (docs/wiring-plus-v1.md). Read only in the plus build. */
 #define PIN_SPEED_KNOB 39 /* ADC1_CH3 (SENSOR_VN), input only */
-/* HZI+: the keyboard link to Pico 2 W #2 (UART1), plus build only */
+/* HZI+ with the keyboard module (HALTZ_KBD_MODULE): the keyboard link to Pico 2 W #2 (UART1);
+ * free otherwise */
 #define PIN_KBD_UART_RX 13 /* from the keyboard's TX (its GP0) */
 #define PIN_KBD_UART_TX 4  /* to the keyboard's RX (its GP1) */
 #define PIN_KBD_RESET   27 /* open-drain, to the keyboard Pico's RUN */

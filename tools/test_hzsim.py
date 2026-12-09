@@ -181,6 +181,15 @@ def main():
         rows = read_png(shot)
         check(text_row_lit(rows, 1) > 50 and text_row_lit(rows, 3) > 50, "the list is back")
 
+        print("Bluetooth keyboard: Ctrl+Alt+Backspace halts, Ctrl+Alt+Esc is MENU")
+        code, out = run(sim, ["-f", "200", "-k", "3\x03"], "")
+        check("PLAY started" in out and "HALTED by keyboard" in out, f"Ctrl+Alt+Backspace\n{out}")
+        shot = tmp / "menu-combo.png"
+        code, out = run(sim, ["-f", "200", "-k", "3\x02", "-o", str(shot)], "")
+        check(code == 0 and "PLAY ended" in out, f"Ctrl+Alt+Esc ends PLAY ({code})\n{out}")
+        rows = read_png(shot)
+        check(text_row_lit(rows, 1) > 50 and text_row_lit(rows, 3) > 50, "the list is back")
+
         print("Status line (status_line.c): on the list, and over a slowed program only")
         shot = tmp / "status.png"
         code, out = run(sim, ["-f", "150", "-o", str(shot)], "")

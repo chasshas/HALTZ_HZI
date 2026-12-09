@@ -5,8 +5,9 @@
  *     -z N      window scale (1-6, default 3); the window can also be resized
  *     -m        no sound
  *     -H        headless: no window, no sound (for scripts and tests)
- *     -k TEXT   type TEXT on the keyboard ("\n" in TEXT is Enter, \033 is Esc, \016 the HZI+
- *               MENU key, \017 its HALT key, \034 \035 \036 \037 the arrows right, left, up,
+ *     -k TEXT   type TEXT on the keyboard ("\n" in TEXT is Enter, \033 is Esc, \016 the MENU
+ *               key (Application), \017 the HALT key (Pause), \002 Ctrl+Alt+Esc (MENU),
+ *               \003 Ctrl+Alt+Backspace (HALT), \034 \035 \036 \037 the arrows right, left, up,
  *               down), from 0.5 s
  *     -f N      quit after N frames (60 per second)
  *     -o FILE   save the screen as PNG when quitting
@@ -22,8 +23,8 @@
  * sequencer and LED patterns. Only the links, the drivers and the hardware are replaced
  * (sim_gpu.c, sim_io.c, shim.c).
  *
- * PC keys: the keyboard is the Bluetooth keyboard (Ctrl+Option+Backspace halts, as on the
- * boards). F12 (held) is the BOOT button, F11 saves a screenshot. HZI+ front panel: F5 / F6
+ * PC keys: the keyboard is the Bluetooth keyboard (Ctrl+Option+Backspace halts, Ctrl+Option+
+ * Esc or the Menu key goes back to the launcher, as on the boards). F12 (held) is the BOOT button, F11 saves a screenshot. HZI+ front panel: F5 / F6
  * turn the CPU knob down / up, F7 is the STEP button (S typed in the terminal too), F8 / F9
  * turn the bus knob down / up (sim_bus.c: frames then take their time on the wires). Mouse: drag with the left
  * button = the thumbstick (from the screen's centre), right button = the stick click, wheel =
@@ -172,8 +173,8 @@ static void keys_set(const haltz_io_keys_t *next) {
     s_keys = *next;
 }
 
-/* The bus knob: a keyboard state reaches the S3 after the keyboard link (KB_KEYS) and then
- * the I/O link (IO_KEYS). In order, each when it has arrived. */
+/* The bus knob: a keyboard state reaches the I/O board over Bluetooth (no wire, no delay)
+ * and the S3 after the I/O link (IO_KEYS). In order, each when it has arrived. */
 #define KEY_QUEUE 64
 static struct {
     haltz_io_keys_t k;
@@ -192,8 +193,7 @@ static void keys_send(const haltz_io_keys_t *next) {
     uint8_t p[HALTZ_MSG_IO_KEYS_LEN];
     size_t n = 0;
     haltz_io_keys_pack(next, p, sizeof p, &n);
-    uint32_t t = sim_bus_send(SIM_BUS_KBD, HALTZ_MSG_KB_KEYS, p, n, 0);
-    t = sim_bus_send(SIM_BUS_IO_S3, HALTZ_MSG_IO_KEYS, p, n, t);
+    uint32_t t = sim_bus_send(SIM_BUS_IO_S3, HALTZ_MSG_IO_KEYS, p, n, 0);
     s_kq[s_kq_head % KEY_QUEUE].k = *next;
     s_kq[s_kq_head % KEY_QUEUE].due = t;
     s_kq_head++;
@@ -257,9 +257,9 @@ static bool usage_for(char c, uint8_t *usage, bool *shift) {
     } else if (c == ' ') {
         *usage = HALTZ_KEY_SPACE;
     } else if (c == 0x0E) {
-        *usage = HALTZ_KEY_MENU; /* HZI+ MENU key */
+        *usage = HALTZ_KEY_MENU; /* MENU (Application) */
     } else if (c == 0x0F) {
-        *usage = HALTZ_KEY_PAUSE; /* HZI+ HALT key */
+        *usage = HALTZ_KEY_PAUSE; /* HALT (Pause) */
     } else if (c >= 0x1C && c <= 0x1F) { /* \034 right, \035 left, \036 up, \037 down */
         static const uint8_t arrows[] = {HALTZ_KEY_RIGHT, HALTZ_KEY_LEFT, HALTZ_KEY_UP,
                                          HALTZ_KEY_DOWN};
@@ -300,12 +300,16 @@ static void typed_keys_tick(const char *text, unsigned frame) {
             next_frame = frame + 60;
             return;
         }
-        uint8_t usage;
-        bool shift;
-        if (!usage_for(text[pos++], &usage, &shift)) {
+        uint8_t usage, mods = 0;
+        bool shift = false;
+        if (text[pos] == 0x02 || text[pos] == 0x03) { /* Ctrl+Alt+Esc (MENU), +Backspace (HALT) */
+            usage = text[pos++] == 0x02 ? HALTZ_KEY_ESCAPE : HALTZ_KEY_BACKSPACE;
+            mods = HALTZ_IO_MOD_LCTRL | HALTZ_IO_MOD_LALT;
+        } else if (!usage_for(text[pos++], &usage, &shift)) {
             continue;
         }
-        haltz_io_keys_t k = {.modifiers = shift ? HALTZ_IO_MOD_LSHIFT : 0, .count = 1};
+        haltz_io_keys_t k = {.modifiers = (uint8_t)(mods | (shift ? HALTZ_IO_MOD_LSHIFT : 0)),
+                             .count = 1};
         k.usages[0] = usage;
         keys_send(&k);
         down = true;
@@ -385,15 +389,15 @@ static void bar_draw(int16_t sx, int16_t sy, uint8_t sbtn, uint8_t knob) {
                                                                             : br.uart_baud),
                  br.uart_baud >= 1000 ? "k" : "b/s");
     }
-    /* the wires' bits: GPU MOSI, S3->I/O, I/O->S3, keyboard (* = high, as the LEDs) */
+    /* the wires' bits: GPU MOSI, S3->I/O, I/O->S3 (* = high, as the LEDs) */
     uint32_t t = sim_ms();
     char w[SIM_BUS_WIRES + 1];
     for (int i = 0; i < SIM_BUS_WIRES; i++) {
         w[i] = sim_bus_level(i, t) ? '*' : '.';
     }
     w[SIM_BUS_WIRES] = '\0';
-    snprintf(line2, sizeof line2, "CPU %3u %-7s BUS %3u %-6s G%c O%c I%c K%c", s_cpu_knob, rate,
-             sim_bus_knob(), bus, w[0], w[1], w[2], w[3]);
+    snprintf(line2, sizeof line2, "CPU %3u %-7s BUS %3u %-6s G%c O%c I%c", s_cpu_knob, rate,
+             sim_bus_knob(), bus, w[0], w[1], w[2]);
     /* Third and fourth: the module LEDs (haltz/leds_plus.h). PC and opcode are numbers, bit 15
      * / 7 on the left; the GPU and I/O flags are in strip order, the first LED (QA) on the left. */
     uint16_t pc;

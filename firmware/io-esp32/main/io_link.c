@@ -67,7 +67,7 @@ static int64_t s_last_good_rx_ms = -1;
 
 /* Keyboard state per Bluetooth slot, and the merged state that IO_KEYS carries. */
 static haltz_io_keys_t s_slot_keys[HALTZ_IO_MAX_DEVICES];
-static haltz_io_keys_t s_kb_keys; /* HZI+: the matrix keyboard (kb_link.c) */
+static haltz_io_keys_t s_kb_keys; /* HZI+ keyboard module option (kb_link.c) */
 static haltz_io_keys_t s_keys;
 static uint8_t s_dev_kind[HALTZ_IO_MAX_DEVICES];
 static uint8_t s_dev_battery[HALTZ_IO_MAX_DEVICES];
@@ -330,6 +330,9 @@ static void drain_bluetooth(void) {
         switch (ev.type) {
         case BT_EV_KEYS:
             slot_report(ev.slot, ev.modifiers, ev.keys);
+            /* HZI+ with the Bluetooth keyboard: the "report came" LED (KB_KEYS on the module) */
+            haltz_leds_hold_hit(&s_led_hold, HALTZ_LEDS_IO_KB_KEYS, (uint32_t)now_ms(),
+                                HALTZ_LEDS_HOLD_MS);
             /* Each report is sent on its own, so a quick tap (down, up) shows as two
              * IO_KEYS even when both reports came in the same drain. */
             update_keys();
@@ -502,6 +505,7 @@ static void leds_poll(int64_t now) {
     uint8_t out = (fx & HALTZ_IO_STATUS_VOICE_A) ? HALTZ_LEDS_IO_VOICE_A : 0;
     out |= (fx & HALTZ_IO_STATUS_VOICE_B) ? HALTZ_LEDS_IO_VOICE_B : 0;
     out |= s_s3_hellos > 0 ? HALTZ_LEDS_IO_CPU : 0; /* the S3 resets this board when it re-links */
+#if HALTZ_KBD_MODULE
     kb_link_stats_t kb;
     kb_link_get_stats(&kb);
     if (kb.up) {
@@ -513,6 +517,18 @@ static void leds_poll(int64_t now) {
             out |= (f & HALTZ_KBD_STATUS_STICKY_FN) ? HALTZ_LEDS_IO_FN : 0;
         }
     }
+#else
+    /* The Bluetooth keyboard: connected, and Shift / Ctrl / Alt held (Ctrl+Alt+Backspace
+     * halts, Ctrl+Alt+Esc is MENU: a visitor sees both lamps light before the third key). */
+    for (int i = 0; i < HALTZ_IO_MAX_DEVICES; i++) {
+        if ((s_devices & (1u << i)) && s_dev_kind[i] == HALTZ_IO_DEV_KEYBOARD) {
+            out |= HALTZ_LEDS_IO_KBD;
+        }
+    }
+    out |= (s_keys.modifiers & HALTZ_IO_MOD_SHIFT) ? HALTZ_LEDS_IO_SHIFT : 0;
+    out |= (s_keys.modifiers & HALTZ_IO_MOD_CTRL) ? HALTZ_LEDS_IO_CTRL : 0;
+    out |= (s_keys.modifiers & HALTZ_IO_MOD_ALT) ? HALTZ_LEDS_IO_ALT : 0;
+#endif
     out |= held & HALTZ_LEDS_IO_KB_KEYS;
     chips[HALTZ_LEDS_IO_OUT] = out;
     io_leds_show(chips);
