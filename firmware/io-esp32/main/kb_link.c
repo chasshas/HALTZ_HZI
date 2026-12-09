@@ -8,6 +8,7 @@
  */
 #include "kb_link.h"
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -21,6 +22,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "haltz/board_ids.h"
+#include "haltz/linkrate.h"
+#include "haltz_esp_uart.h"
 #include "haltz/packet.h"
 #include "haltz/proto.h"
 
@@ -53,6 +56,14 @@ static kb_link_stats_t s_stats;
 static haltz_decoder_t s_dec;
 static int s_tries;
 
+/* HZI+ bus knob: the rate the I/O link runs at is passed on (kb_link_set_rate); the keyboard
+ * ACKs a LINK_RATE and both switch. Task only, except s_want (under s_mux). */
+#define RATE_EVERY_MS 100
+static haltz_esp_uart_t s_uart;
+static haltz_lr_t s_lr;
+static haltz_link_rate_t s_want = {HALTZ_LINK_FAST, HALTZ_KBD_BAUD};
+static int64_t s_last_tx;
+
 static int64_t now_ms(void) {
     return esp_timer_get_time() / 1000;
 }
@@ -60,8 +71,9 @@ static int64_t now_ms(void) {
 static void send_frame(uint8_t type, const uint8_t *payload, size_t len) {
     uint8_t frame[HALTZ_MAX_FRAME];
     size_t n = 0;
-    if (haltz_frame_encode(type, payload, len, frame, sizeof frame, &n) == HALTZ_OK) {
-        uart_write_bytes(UART_NUM, frame, n);
+    if (haltz_frame_encode(type, payload, len, frame, sizeof frame, &n) == HALTZ_OK &&
+        haltz_esp_uart_write(&s_uart, frame, n)) {
+        s_last_tx = now_ms();
     }
 }
 
@@ -93,9 +105,54 @@ static void set_up(bool up) {
 }
 
 /* A good frame from the keyboard (any good frame keeps the link alive). */
+static void apply(const haltz_link_rate_t *r) {
+    haltz_esp_uart_apply(&s_uart, r);
+    printf("kb: link rate %s, %" PRIu32 " bit/s\n",
+           r->mode == HALTZ_LINK_FAST ? "FAST" : r->mode == HALTZ_LINK_SLOW ? "SLOW" : "VISIBLE",
+           r->bits_per_s);
+}
+
+static void send_link_rate(const haltz_link_rate_t *r) {
+    uint8_t p[HALTZ_MSG_LINK_RATE_LEN];
+    haltz_link_rate_pack(r, p, sizeof p);
+    send_frame(HALTZ_MSG_LINK_RATE, p, sizeof p);
+}
+
+/* Link up: follow the wanted rate; while slowed, keep the link alive. */
+static void rate_poll(int64_t now) {
+    static int64_t next;
+    if (now >= next) {
+        next = now + RATE_EVERY_MS;
+        portENTER_CRITICAL(&s_mux);
+        haltz_link_rate_t want = s_want;
+        portEXIT_CRITICAL(&s_mux);
+        if (haltz_lr_request(&s_lr, &want, (uint32_t)now)) {
+            send_link_rate(&s_lr.want);
+            return;
+        }
+    }
+    if (s_lr.now.mode != HALTZ_LINK_FAST && !s_lr.pending) {
+        uint32_t fb = haltz_link_fallback_ms(s_lr.now.mode, s_lr.now.bits_per_s,
+                                             HALTZ_LINK_LONGEST_UART, false);
+        if (now - s_last_tx >= fb / HALTZ_LINK_KEEPALIVE_DIV && haltz_esp_uart_tx_idle(&s_uart)) {
+            send_link_rate(&s_lr.now); /* keepalive: the keyboard ACKs */
+        }
+    }
+}
+
 static void handle_frame(const haltz_frame_t *f, int64_t *last_hello_sent) {
     s_stats.frames++;
+    haltz_lr_good_frame(&s_lr, (uint32_t)now_ms());
     switch (f->type) {
+    case HALTZ_MSG_ACK: {
+        haltz_ack_t a;
+        if (haltz_ack_unpack(&a, f->payload, f->len) == HALTZ_OK &&
+            a.type == HALTZ_MSG_LINK_RATE && haltz_lr_acked(&s_lr, (uint32_t)now_ms())) {
+            haltz_esp_uart_tx_done(&s_uart, 2000);
+            apply(&s_lr.now);
+        }
+        break;
+    }
     case HALTZ_MSG_HELLO: {
         haltz_hello_t h;
         if (haltz_hello_unpack(&h, f->payload, f->len) != HALTZ_OK || h.board_id != HALTZ_BOARD_KBD) {
@@ -161,6 +218,11 @@ static void handle_frame(const haltz_frame_t *f, int64_t *last_hello_sent) {
 static void do_reset(void) {
     set_up(false);
     gpio_set_level(PIN_KBD_RESET, 0);
+    if (s_lr.now.mode != HALTZ_LINK_FAST) {
+        haltz_link_rate_t fast = {HALTZ_LINK_FAST, HALTZ_KBD_BAUD};
+        apply(&fast); /* the keyboard boots at FAST */
+    }
+    haltz_lr_init(&s_lr, HALTZ_KBD_BAUD, HALTZ_LINK_LONGEST_UART, false, (uint32_t)now_ms());
     vTaskDelay(pdMS_TO_TICKS(HALTZ_KBD_RESET_MS));
     gpio_set_level(PIN_KBD_RESET, 1);
     uart_flush_input(UART_NUM);
@@ -176,7 +238,7 @@ static void kb_task(void *arg) {
     int64_t last_rx = 0, state_since = now_ms(), next_hello = 0, last_hello_sent = 0;
     bool partial = false;
     for (;;) {
-        int n = uart_read_bytes(UART_NUM, buf, sizeof buf, pdMS_TO_TICKS(5));
+        int n = (int)haltz_esp_uart_read_wait(&s_uart, buf, sizeof buf, pdMS_TO_TICKS(5));
         int64_t now = now_ms();
         if (n > 0) {
             last_rx = now;
@@ -195,7 +257,8 @@ static void kb_task(void *arg) {
                     }
                 }
             }
-        } else if (partial && now - last_rx >= HALTZ_KBD_IDLE_FLUSH_MS) {
+        } else if (partial &&
+                   now - last_rx >= haltz_esp_uart_flush_ms(&s_uart, HALTZ_KBD_IDLE_FLUSH_MS)) {
             partial = false;
             haltz_decoder_flush(&s_dec); /* half a frame: give up on it */
             while (haltz_decoder_poll(&s_dec) != HALTZ_DEC_NEED_MORE) {
@@ -233,12 +296,21 @@ static void kb_task(void *arg) {
             }
             break;
         case KB_UP:
-            if (now - last_rx > HALTZ_KBD_DEAD_MS) {
+            if (s_lr.now.mode == HALTZ_LINK_FAST && now - last_rx > HALTZ_KBD_DEAD_MS) {
                 printf("kb: nothing from the keyboard for %d ms, resetting it\n",
                        HALTZ_KBD_DEAD_MS);
                 s_tries = 0;
                 s_state = KB_RESET;
+                break;
             }
+            if (haltz_lr_fallback(&s_lr, (uint32_t)now)) {
+                printf("kb: nothing at the slowed bus rate, back to FAST\n");
+                apply(&s_lr.now);
+                s_tries = 0;
+                s_state = KB_RESET; /* the keyboard went back to FAST by itself too */
+                break;
+            }
+            rate_poll(now);
             break;
         }
     }
@@ -271,6 +343,8 @@ esp_err_t kb_link_start(void) {
         return err;
     }
     gpio_pullup_en(PIN_KBD_UART_RX);
+    haltz_esp_uart_init(&s_uart, UART_NUM, PIN_KBD_UART_TX, PIN_KBD_UART_RX, HALTZ_KBD_BAUD);
+    haltz_lr_init(&s_lr, HALTZ_KBD_BAUD, HALTZ_LINK_LONGEST_UART, false, (uint32_t)now_ms());
     haltz_decoder_init(&s_dec);
     if (xTaskCreatePinnedToCore(kb_task, "kb_link", TASK_STACK, NULL, TASK_PRIO, NULL,
                                 TASK_CORE) != pdPASS) {
@@ -296,6 +370,16 @@ bool kb_link_up(void) {
     return s_stats.up;
 }
 
+void kb_link_set_rate(const haltz_link_rate_t *r) {
+    haltz_link_rate_t w = *r;
+    if (w.mode == HALTZ_LINK_FAST) {
+        w.bits_per_s = HALTZ_KBD_BAUD;
+    }
+    portENTER_CRITICAL(&s_mux);
+    s_want = w;
+    portEXIT_CRITICAL(&s_mux);
+}
+
 void kb_link_get_stats(kb_link_stats_t *out) {
     portENTER_CRITICAL(&s_mux);
     *out = s_stats;
@@ -315,6 +399,10 @@ bool kb_link_take_keys(haltz_io_keys_t *out) {
 
 bool kb_link_up(void) {
     return false;
+}
+
+void kb_link_set_rate(const haltz_link_rate_t *r) {
+    (void)r;
 }
 
 void kb_link_get_stats(kb_link_stats_t *out) {

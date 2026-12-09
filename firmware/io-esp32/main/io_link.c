@@ -25,6 +25,8 @@
 #include "freertos/task.h"
 
 #include "board_pins.h"
+#include "haltz/linkrate.h"
+#include "haltz_esp_uart.h"
 #include "haltz/board_ids.h"
 #include "haltz/msgs.h"
 #include "haltz/packet.h"
@@ -72,6 +74,10 @@ static uint8_t s_dev_battery[HALTZ_IO_MAX_DEVICES];
 static uint8_t s_devices; /* bit n = slot n connected */
 static haltz_leds_hold_t s_led_hold; /* HZI+ module LEDs: short events (io_leds.h) */
 
+/* HZI+ bus knob: the S3 sets the link's rate with LINK_RATE (haltz/linkrate.h). Link task. */
+static haltz_esp_uart_t s_uart;
+static haltz_lr_t s_lr;
+
 static int64_t now_ms(void) {
     return esp_timer_get_time() / 1000;
 }
@@ -84,7 +90,9 @@ static void send_frame(uint8_t type, const uint8_t *payload, size_t len) {
     if (haltz_frame_encode(type, payload, len, frame, sizeof(frame), &n) != HALTZ_OK) {
         return;
     }
-    uart_write_bytes(UART_NUM, frame, n); /* one piece: no gap inside the frame */
+    if (!haltz_esp_uart_write(&s_uart, frame, n)) {
+        return; /* the slowed wire is that far behind: periodic messages come again */
+    }
     s_tx_frames++;
     s_tx_bytes += n;
 }
@@ -358,9 +366,57 @@ static void drain_bluetooth(void) {
 
 static haltz_io_cmd_t s_cmd; /* ~260 bytes: off the stack */
 
+static const char *mode_name(uint8_t m) {
+    return m == HALTZ_LINK_FAST ? "FAST" : m == HALTZ_LINK_SLOW ? "SLOW" : "VISIBLE";
+}
+
+/* LINK_RATE from the S3: ACK at the old rate, then switch; the keyboard link follows. The same
+ * rate again is the S3's keepalive: only the ACK. */
+static void handle_link_rate(const haltz_frame_t *f) {
+    haltz_link_rate_t r;
+    haltz_err_t err = haltz_link_rate_unpack(&r, f->payload, f->len);
+    if (err != HALTZ_OK) {
+        send_nak(f->type, err);
+        return;
+    }
+    haltz_ack_t a = {.type = HALTZ_MSG_LINK_RATE};
+    uint8_t p[HALTZ_MSG_ACK_LEN];
+    haltz_ack_pack(&a, p, sizeof p);
+    send_frame(HALTZ_MSG_ACK, p, sizeof p);
+    if (r.mode == s_lr.now.mode && r.bits_per_s == s_lr.now.bits_per_s) {
+        return;
+    }
+    /* the ACK goes out at the old rate first (at 2 bit/s that is 25 s) */
+    haltz_esp_uart_tx_done(&s_uart, haltz_link_send_ms(s_lr.now.bits_per_s, 64, false) + 1000);
+    if (haltz_esp_uart_apply(&s_uart, &r) != ESP_OK) {
+        printf("io: can't switch to %" PRIu32 " bit/s\n", r.bits_per_s);
+        return;
+    }
+    haltz_lr_peer_set(&s_lr, &r, (uint32_t)now_ms());
+    printf("io: link rate %s, %" PRIu32 " bit/s\n", mode_name(r.mode), r.bits_per_s);
+    kb_link_set_rate(&r);
+}
+
+/* The time between periodic messages (IO_STATUS, SPEED, the input refresh): 250 ms at FAST,
+ * slower when the wire is slow, so they leave room for keys. */
+static int64_t status_every_ms(void) {
+    if (s_lr.now.mode == HALTZ_LINK_FAST) {
+        return HALTZ_IO_STATUS_EVERY_MS;
+    }
+    uint32_t fb = haltz_link_fallback_ms(s_lr.now.mode, s_lr.now.bits_per_s,
+                                         HALTZ_LINK_LONGEST_UART, false);
+    uint32_t t = fb / HALTZ_LINK_KEEPALIVE_DIV;
+    return t > HALTZ_IO_STATUS_EVERY_MS ? t : HALTZ_IO_STATUS_EVERY_MS;
+}
+
 static void handle_frame(const haltz_frame_t *f) {
     s_rx_frames++;
     s_last_good_rx_ms = now_ms();
+    haltz_lr_good_frame(&s_lr, (uint32_t)s_last_good_rx_ms);
+    if (f->type == HALTZ_MSG_LINK_RATE) {
+        handle_link_rate(f);
+        return;
+    }
     if (f->type == HALTZ_MSG_HELLO) {
         haltz_hello_t h;
         if (haltz_hello_unpack(&h, f->payload, f->len) != HALTZ_OK) {
@@ -477,7 +533,7 @@ static void link_task(void *arg) {
         int64_t until = next_sample < next_status ? next_sample : next_status;
         int64_t wait = until - now;
         if (!flushed) {
-            int64_t f = last_rx_ms + HALTZ_IO_IDLE_FLUSH_MS - now;
+            int64_t f = last_rx_ms + haltz_esp_uart_flush_ms(&s_uart, HALTZ_IO_IDLE_FLUSH_MS) - now;
             wait = f < wait ? f : wait;
         }
         wait = wait < 1 ? 1 : (wait > SAMPLE_MS ? SAMPLE_MS : wait);
@@ -491,21 +547,15 @@ static void link_task(void *arg) {
                 flush_decoder();
             }
         }
-        size_t avail = 0;
-        uart_get_buffered_data_len(UART_NUM, &avail);
-        while (avail > 0) {
-            int n = uart_read_bytes(UART_NUM, buf, avail < sizeof(buf) ? avail : sizeof(buf), 0);
-            if (n <= 0) {
-                break;
-            }
-            feed(buf, n);
+        for (size_t n; (n = haltz_esp_uart_read(&s_uart, buf, sizeof buf)) > 0;) {
+            feed(buf, (int)n);
             last_rx_ms = now_ms();
             flushed = false;
-            avail = avail > (size_t)n ? avail - (size_t)n : 0;
         }
 
         now = now_ms();
-        if (!flushed && now - last_rx_ms >= HALTZ_IO_IDLE_FLUSH_MS) {
+        if (!flushed &&
+            now - last_rx_ms >= haltz_esp_uart_flush_ms(&s_uart, HALTZ_IO_IDLE_FLUSH_MS)) {
             flush_decoder();
             flushed = true;
         }
@@ -516,7 +566,15 @@ static void link_task(void *arg) {
             next_speed = now + SPEED_KNOB_EVERY_MS;
             speed_poll();
         }
-        if (now >= next_sample) {
+        if (s_lr.now.mode != HALTZ_LINK_FAST && haltz_lr_fallback(&s_lr, (uint32_t)now)) {
+            /* slowed and nothing from the S3: back to FAST; the S3 does the same */
+            haltz_esp_uart_apply(&s_uart, &s_lr.now);
+            kb_link_set_rate(&s_lr.now);
+            printf("io: nothing at the slowed bus rate, back to FAST\n");
+        }
+        /* Slowed: stick and knob changes wait for an idle wire (keys never wait). */
+        bool wire_free = s_lr.now.mode == HALTZ_LINK_FAST || haltz_esp_uart_tx_idle(&s_uart);
+        if (now >= next_sample && wire_free) {
             next_sample += s_speed.sample_ms; /* SAMPLE_MS, longer when the I/O knob is down */
             if (next_sample <= now) {
                 next_sample = now + s_speed.sample_ms; /* fell behind: don't catch up */
@@ -531,10 +589,10 @@ static void link_task(void *arg) {
                 haltz_leds_hold_hit(&s_led_hold, HALTZ_LEDS_IO_KNOB, (uint32_t)now, 250);
             }
         }
-        if (now >= next_status) {
-            next_status += HALTZ_IO_STATUS_EVERY_MS;
+        if (now >= next_status && wire_free) {
+            next_status += status_every_ms();
             if (next_status <= now) {
-                next_status = now + HALTZ_IO_STATUS_EVERY_MS;
+                next_status = now + status_every_ms();
             }
             send_status_and_refresh();
         }
@@ -575,6 +633,8 @@ esp_err_t io_start(void) {
         return err;
     }
     gpio_pullup_en(PIN_CPU_UART_RX); /* open RX idles high instead of picking up noise */
+    haltz_esp_uart_init(&s_uart, UART_NUM, PIN_CPU_UART_TX, PIN_CPU_UART_RX, HALTZ_IO_BAUD);
+    haltz_lr_init(&s_lr, HALTZ_IO_BAUD, HALTZ_LINK_LONGEST_UART, false, (uint32_t)now_ms());
     haltz_decoder_init(&s_dec);
     kb_link_start(); /* HZI+ only; the original build does nothing here */
     io_leds_init();  /* HZI+ only too */

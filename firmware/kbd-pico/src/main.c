@@ -10,7 +10,10 @@
  *   - The knob (GP26) sets column steps per second: 2 .. 2000 on haltz_knob_curve(), 2000
  *     (a whole scan every 6 ms) at 248-255. SPEED tells the I/O board.
  *   - Link (UART0): HELLO at boot and as the answer to the I/O board's; every 250 ms SPEED,
- *     KB_STATUS and KB_KEYS again.
+ *     KB_STATUS and KB_KEYS again (less often while the bus knob slows the link).
+ *   - Bus knob (LINK_RATE from the I/O board): ACK at the old rate, then switch. FAST and SLOW
+ *     on the UART, VISIBLE (2-50 bit/s) as a software UART from a repeating timer
+ *     (haltz/softlink.h). Nothing good heard for the fallback time: back to FAST.
  * USB console: s statistics, k the key state, v version.
  */
 #include <stdbool.h>
@@ -20,6 +23,7 @@
 
 #include "hardware/adc.h"
 #include "hardware/gpio.h"
+#include "hardware/sync.h"
 #include "hardware/uart.h"
 #include "pico/stdlib.h"
 
@@ -27,7 +31,9 @@
 #include "haltz/board_ids.h"
 #include "haltz/io_msgs.h"
 #include "haltz/kbd.h"
+#include "haltz/linkrate.h"
 #include "haltz/msgs.h"
+#include "haltz/softlink.h"
 #include "haltz/packet.h"
 #include "haltz/proto.h"
 #include "haltz/speed.h"
@@ -74,17 +80,96 @@ static uint8_t g_sticky_sent; /* sticky flags in the last KB_STATUS sent for a c
 static uint16_t g_crc_errors;
 static absolute_time_t g_next_status;
 
+static haltz_lr_t g_lr;              /* the link's rate (bus knob) */
+static haltz_suart_t g_soft;         /* VISIBLE: the software UART, ticked by g_soft_timer */
+static repeating_timer_t g_soft_timer;
+static volatile bool g_soft_on;
+
 static uint32_t now_ms(void) {
     return to_ms_since_boot(get_absolute_time());
 }
 
 /* ---- link -------------------------------------------------------------------------------- */
 
+static bool soft_tick(repeating_timer_t *t) {
+    (void)t;
+    gpio_put(PIN_LINK_TX, haltz_suart_tick(&g_soft, gpio_get(PIN_LINK_RX)) != 0);
+    return true;
+}
+
+/* Switch the link to a rate (what was sent at the old one is out). */
+static void link_apply(const haltz_link_rate_t *r) {
+    if (g_soft_on) {
+        cancel_repeating_timer(&g_soft_timer);
+        g_soft_on = false;
+    }
+    if (r->mode != HALTZ_LINK_VISIBLE) {
+        uart_set_baudrate(LINK_UART, r->bits_per_s);
+        gpio_set_function(PIN_LINK_TX, GPIO_FUNC_UART);
+        gpio_set_function(PIN_LINK_RX, GPIO_FUNC_UART);
+        while (uart_is_readable(LINK_UART)) {
+            (void)uart_getc(LINK_UART); /* bytes at the old rate */
+        }
+    } else {
+        gpio_init(PIN_LINK_TX);
+        gpio_put(PIN_LINK_TX, 1);
+        gpio_set_dir(PIN_LINK_TX, GPIO_OUT);
+        gpio_init(PIN_LINK_RX);
+        gpio_set_dir(PIN_LINK_RX, GPIO_IN);
+        gpio_pull_up(PIN_LINK_RX);
+        haltz_suart_init(&g_soft);
+        int64_t period = -(int64_t)(1000000u / (r->bits_per_s * HALTZ_SUART_OVERSAMPLE));
+        g_soft_on = add_repeating_timer_us(period, soft_tick, NULL, &g_soft_timer);
+    }
+    printf("link: rate %s, %lu bit/s\n",
+           r->mode == HALTZ_LINK_FAST ? "FAST" : r->mode == HALTZ_LINK_SLOW ? "SLOW" : "VISIBLE",
+           (unsigned long)r->bits_per_s);
+}
+
+static void soft_write(const uint8_t *p, size_t n) {
+    for (;;) { /* a whole frame: wait for room (at VISIBLE speed this is the point) */
+        uint32_t irq = save_and_disable_interrupts();
+        bool room = haltz_suart_tx_free(&g_soft) >= n;
+        if (room) {
+            haltz_suart_write(&g_soft, p, n);
+        }
+        restore_interrupts(irq);
+        if (room || !g_soft_on) {
+            return;
+        }
+        sleep_ms(5);
+    }
+}
+
+static bool link_tx_idle(void) {
+    if (!g_soft_on) {
+        return (uart_get_hw(LINK_UART)->fr & UART_UARTFR_BUSY_BITS) == 0;
+    }
+    uint32_t irq = save_and_disable_interrupts();
+    bool idle = haltz_suart_tx_idle(&g_soft);
+    restore_interrupts(irq);
+    return idle;
+}
+
+static void link_tx_wait(void) {
+    if (!g_soft_on) {
+        uart_tx_wait_blocking(LINK_UART);
+        return;
+    }
+    while (!link_tx_idle()) {
+        sleep_ms(5);
+    }
+}
+
 static void send_frame(uint8_t type, const uint8_t *payload, size_t len) {
     uint8_t frame[HALTZ_MAX_FRAME];
     size_t n = 0;
     if (haltz_frame_encode(type, payload, len, frame, sizeof frame, &n) == HALTZ_OK) {
-        uart_write_blocking(LINK_UART, frame, n);
+        if (g_soft_on) {
+            soft_write(frame, n);
+        } else {
+            uart_write_blocking(LINK_UART, frame, n);
+        }
     }
 }
 
@@ -132,7 +217,41 @@ static void send_status(void) {
     send_keys();
 }
 
+/* LINK_RATE: ACK at the old rate, then switch. The same rate again is a keepalive. */
+static void handle_link_rate(const haltz_frame_t *f) {
+    haltz_link_rate_t r;
+    if (haltz_link_rate_unpack(&r, f->payload, f->len) != HALTZ_OK) {
+        return;
+    }
+    haltz_ack_t a = {.type = HALTZ_MSG_LINK_RATE};
+    uint8_t p[HALTZ_MSG_ACK_LEN];
+    haltz_ack_pack(&a, p, sizeof p);
+    send_frame(HALTZ_MSG_ACK, p, sizeof p);
+    if (r.mode == g_lr.now.mode && r.bits_per_s == g_lr.now.bits_per_s) {
+        return;
+    }
+    link_tx_wait();
+    link_apply(&r);
+    haltz_lr_peer_set(&g_lr, &r, now_ms());
+}
+
+/* The time between SPEED / KB_STATUS / KB_KEYS repeats: 250 ms, longer on a slowed link. */
+static uint32_t status_every_ms(void) {
+    if (g_lr.now.mode == HALTZ_LINK_FAST) {
+        return HALTZ_KBD_STATUS_EVERY_MS;
+    }
+    uint32_t t = haltz_link_fallback_ms(g_lr.now.mode, g_lr.now.bits_per_s,
+                                        HALTZ_LINK_LONGEST_UART, false) /
+                 HALTZ_LINK_KEEPALIVE_DIV;
+    return t > HALTZ_KBD_STATUS_EVERY_MS ? t : HALTZ_KBD_STATUS_EVERY_MS;
+}
+
 static void handle_frame(const haltz_frame_t *f) {
+    haltz_lr_good_frame(&g_lr, now_ms());
+    if (f->type == HALTZ_MSG_LINK_RATE) {
+        handle_link_rate(f);
+        return;
+    }
     haltz_hello_t h;
     if (f->type == HALTZ_MSG_HELLO && haltz_hello_unpack(&h, f->payload, f->len) == HALTZ_OK) {
         if (!g_io_seen) {
@@ -148,9 +267,24 @@ static void handle_frame(const haltz_frame_t *f) {
     }
 }
 
+/* One received byte, from the UART or the software UART. */
+static bool link_getc(uint8_t *b) {
+    if (g_soft_on) {
+        uint32_t irq = save_and_disable_interrupts();
+        size_t n = haltz_suart_read(&g_soft, b, 1);
+        restore_interrupts(irq);
+        return n == 1;
+    }
+    if (!uart_is_readable(LINK_UART)) {
+        return false;
+    }
+    *b = (uint8_t)uart_getc(LINK_UART);
+    return true;
+}
+
 static void link_poll(void) {
-    while (uart_is_readable(LINK_UART)) {
-        uint8_t b = (uint8_t)uart_getc(LINK_UART);
+    uint8_t b;
+    while (link_getc(&b)) {
         g_last_rx = get_absolute_time();
         g_rx_partial = true;
         for (haltz_dec_result_t r = haltz_decoder_feed(&g_dec, b); r != HALTZ_DEC_NEED_MORE;
@@ -162,8 +296,12 @@ static void link_poll(void) {
             }
         }
     }
+    uint32_t flush_ms = haltz_link_send_ms(g_lr.now.bits_per_s, 3, false); /* 3 bytes */
+    if (flush_ms < HALTZ_KBD_IDLE_FLUSH_MS) {
+        flush_ms = HALTZ_KBD_IDLE_FLUSH_MS;
+    }
     if (g_rx_partial &&
-        absolute_time_diff_us(g_last_rx, get_absolute_time()) > HALTZ_KBD_IDLE_FLUSH_MS * 1000) {
+        absolute_time_diff_us(g_last_rx, get_absolute_time()) > (int64_t)flush_ms * 1000) {
         g_rx_partial = false;
         for (haltz_dec_result_t r = haltz_decoder_flush(&g_dec); r != HALTZ_DEC_NEED_MORE;
              r = haltz_decoder_poll(&g_dec)) {
@@ -174,8 +312,11 @@ static void link_poll(void) {
             }
         }
     }
-    if (time_reached(g_next_status)) {
-        g_next_status = make_timeout_time_ms(HALTZ_KBD_STATUS_EVERY_MS);
+    if (haltz_lr_fallback(&g_lr, now_ms())) {
+        link_apply(&g_lr.now); /* silent at a slowed rate: back to FAST, as the I/O board */
+    }
+    if (time_reached(g_next_status) && link_tx_idle()) {
+        g_next_status = make_timeout_time_ms(status_every_ms());
         send_status();
     }
 }
@@ -350,6 +491,7 @@ int main(void) {
     matrix_init();
     set_knob(g_knob_filt16 / 16);
     haltz_decoder_init(&g_dec);
+    haltz_lr_init(&g_lr, HALTZ_KBD_BAUD, HALTZ_LINK_LONGEST_UART, false, now_ms());
     print_banner();
     printf("knob: %d, %lu column steps per second\n", g_knob, (unsigned long)g_steps_per_s);
     send_hello();

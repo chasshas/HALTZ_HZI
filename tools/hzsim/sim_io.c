@@ -82,6 +82,12 @@ haltz_err_t io_cmd(const haltz_io_cmd_t *cmd) {
     if (err != HALTZ_OK) {
         return err;
     }
+    if (!sim_on_main_thread()) { /* the bus knob: the frame's time on the I/O link */
+        uint32_t arrive = sim_bus_send(SIM_BUS_S3_IO, cmd->type, p, n, 0);
+        while ((int32_t)(arrive - sim_ms()) > 0) {
+            sim_sleep_us(10000);
+        }
+    }
     static haltz_io_cmd_t rx; /* under s_lock */
     pthread_mutex_lock(&s_lock);
     s_tx_frames++;

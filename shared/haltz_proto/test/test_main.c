@@ -12,6 +12,8 @@
 #include "haltz/io_msgs.h"
 #include "haltz/kbd.h"
 #include "haltz/leds_plus.h"
+#include "haltz/linkrate.h"
+#include "haltz/softlink.h"
 #include "haltz/msgs.h"
 #include "haltz/packet.h"
 #include "haltz/proto.h"
@@ -86,7 +88,7 @@ static void test_crc8_vector(void) {
 }
 
 static void test_msg_tables(void) {
-    CHECK(HALTZ_MSG_COUNT == 49);
+    CHECK(HALTZ_MSG_COUNT == 50); /* LINK_RATE (HZI+) is the 50th */
     CHECK(HALTZ_MSG_HELLO == 0x01 && HALTZ_MSG_ACK == 0x02 && HALTZ_MSG_NAK == 0x03);
     CHECK(HALTZ_MSG_HELLO_LEN == 7 && HALTZ_MSG_ACK_LEN == 1 && HALTZ_MSG_NAK_LEN == 2);
     CHECK(HALTZ_MSG_HELLO_MIN_LEN == 7 && HALTZ_MSG_HELLO_MAX_LEN == 7);
@@ -1694,6 +1696,216 @@ static void test_leds_plus(void) {
                                         HALTZ_KBD_STATUS_STICKY_FN)) == 0);
 }
 
+/* Two software UARTs wired TX -> RX both ways, ticked together. */
+static void suart_run(haltz_suart_t *a, haltz_suart_t *b, int ticks) {
+    int la = 1, lb = 1;
+    for (int i = 0; i < ticks; i++) {
+        int na = haltz_suart_tick(a, lb);
+        int nb = haltz_suart_tick(b, la);
+        la = na;
+        lb = nb;
+    }
+}
+
+static void test_soft_uart(void) {
+    static haltz_suart_t a, b;
+    haltz_suart_init(&a);
+    haltz_suart_init(&b);
+    CHECK(haltz_suart_tx_idle(&a) && haltz_suart_tx_free(&a) == HALTZ_SUART_RING);
+    /* every byte value, both ways at once */
+    uint8_t all[256], back[256];
+    for (int i = 0; i < 256; i++) {
+        all[i] = (uint8_t)i;
+    }
+    CHECK(haltz_suart_write(&a, all, 256) == 256);
+    CHECK(haltz_suart_write(&b, all + 100, 50) == 50);
+    suart_run(&a, &b, 256 * 10 * HALTZ_SUART_OVERSAMPLE + 8);
+    CHECK(haltz_suart_tx_idle(&a) && haltz_suart_tx_idle(&b));
+    CHECK(haltz_suart_read(&b, back, sizeof back) == 256 && memcmp(back, all, 256) == 0);
+    CHECK(haltz_suart_read(&a, back, sizeof back) == 50 && memcmp(back, all + 100, 50) == 0);
+    CHECK(b.rx_framing_errors == 0 && a.rx_framing_errors == 0);
+    /* one byte takes exactly 10 bits: 0x55 = start 0, 1 0 1 0 1 0 1 0 (LSB first), stop 1 */
+    haltz_suart_init(&a);
+    uint8_t x = 0x55;
+    haltz_suart_write(&a, &x, 1);
+    int levels[11];
+    for (int bit = 0; bit < 11; bit++) {
+        for (int t = 0; t < HALTZ_SUART_OVERSAMPLE; t++) {
+            int l = haltz_suart_tick(&a, 1);
+            if (t == 0) {
+                levels[bit] = l;
+            }
+        }
+    }
+    const int want[11] = {0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1};
+    CHECK(memcmp(levels, want, sizeof want) == 0);
+    /* a missing stop bit: framing error, the byte is dropped, the next one is fine */
+    haltz_suart_init(&b);
+    const int bad[10] = {0, 1, 1, 1, 1, 1, 1, 1, 1, 0};
+    for (int bit = 0; bit < 10; bit++) {
+        for (int t = 0; t < HALTZ_SUART_OVERSAMPLE; t++) {
+            haltz_suart_tick(&b, bad[bit]);
+        }
+    }
+    for (int t = 0; t < 8; t++) {
+        haltz_suart_tick(&b, 1);
+    }
+    CHECK(b.rx_framing_errors == 1 && b.rx_bytes == 0);
+    /* a glitch shorter than half a bit is not a start bit */
+    haltz_suart_tick(&b, 0);
+    for (int t = 0; t < 20; t++) {
+        haltz_suart_tick(&b, 1);
+    }
+    CHECK(b.rx_bytes == 0 && b.rx_framing_errors == 1);
+    /* the ring is full: write takes what fits */
+    haltz_suart_init(&a);
+    CHECK(haltz_suart_write(&a, all, 256) == 256 && haltz_suart_write(&a, all, 256) == 256);
+    CHECK(haltz_suart_write(&a, all, 1) == 0 && haltz_suart_tx_free(&a) == 0);
+    /* a receiver whose clock is 3 % slow still reads every byte (re-syncs on each start bit):
+     * modelled by the sender holding every 33rd tick one tick longer */
+    haltz_suart_init(&a);
+    haltz_suart_init(&b);
+    haltz_suart_write(&a, all, 64);
+    int la = 1;
+    for (int i = 0; i < 64 * 10 * HALTZ_SUART_OVERSAMPLE * 2; i++) {
+        haltz_suart_tick(&b, la);
+        if (i % 33 != 0) {
+            la = haltz_suart_tick(&a, 1);
+        }
+    }
+    CHECK(haltz_suart_read(&b, back, sizeof back) == 64 && memcmp(back, all, 64) == 0);
+}
+
+/* A mode 3 SPI slave model: shifts MISO out on the falling edge, samples MOSI on the rising. */
+typedef struct {
+    const uint8_t *out;
+    uint8_t got[8];
+    int bitpos; /* bits done */
+    int miso;
+    int last_sck;
+} spi_slave_t;
+
+static void slave_see(spi_slave_t *sl, int cs, int sck, int mosi) {
+    if (cs) {
+        sl->last_sck = sck;
+        return;
+    }
+    if (sl->last_sck == 1 && sck == 0) { /* falling: next bit out */
+        sl->miso = (sl->out[sl->bitpos / 8] >> (7 - sl->bitpos % 8)) & 1;
+    } else if (sl->last_sck == 0 && sck == 1) { /* rising: sample */
+        sl->got[sl->bitpos / 8] |= (uint8_t)(mosi << (7 - sl->bitpos % 8));
+        sl->bitpos++;
+    }
+    sl->last_sck = sck;
+}
+
+static void test_bbspi(void) {
+    haltz_bbspi_t m;
+    haltz_bbspi_init(&m);
+    CHECK(!haltz_bbspi_busy(&m) && m.cs == 1 && m.sck == 1);
+    const uint8_t tx[4] = {0xA5, 0x01, 0x80, 0xFF}, sl_out[4] = {0x3C, 0xFE, 0x00, 0x81};
+    uint8_t rx[4] = {0};
+    spi_slave_t sl = {.out = sl_out, .last_sck = 1, .miso = 0};
+    haltz_bbspi_start(&m, tx, rx, 4);
+    int ticks = 0, cs_low_ticks = 0;
+    while (haltz_bbspi_busy(&m) && ticks < 1000) {
+        haltz_bbspi_tick(&m, sl.miso);
+        slave_see(&sl, m.cs, m.sck, m.mosi);
+        cs_low_ticks += m.cs == 0;
+        ticks++;
+    }
+    CHECK(ticks == 4 * 8 * 2 + 2); /* two ticks per bit, CS low and CS high */
+    CHECK(m.cs == 1 && m.sck == 1);
+    CHECK(memcmp(sl.got, tx, 4) == 0 && sl.bitpos == 32);
+    CHECK(memcmp(rx, sl_out, 4) == 0);
+    CHECK(cs_low_ticks == 4 * 8 * 2 + 1);
+    /* NULL buffers: zeros out, input dropped */
+    memset(&sl, 0, sizeof sl);
+    sl.out = sl_out;
+    sl.last_sck = 1;
+    haltz_bbspi_start(&m, NULL, NULL, 2);
+    while (haltz_bbspi_busy(&m)) {
+        haltz_bbspi_tick(&m, sl.miso);
+        slave_see(&sl, m.cs, m.sck, m.mosi);
+    }
+    CHECK(sl.got[0] == 0 && sl.got[1] == 0 && sl.bitpos == 16);
+    haltz_bbspi_start(&m, tx, rx, 0);
+    CHECK(!haltz_bbspi_busy(&m));
+}
+
+static void test_link_rate(void) {
+    /* the message */
+    CHECK(HALTZ_MSG_LINK_RATE == 0x04 && HALTZ_MSG_LINK_RATE_LEN == 5);
+    haltz_link_rate_t a = {.mode = HALTZ_LINK_VISIBLE, .bits_per_s = 0x01020304u}, b = {0};
+    uint8_t p[HALTZ_MSG_LINK_RATE_LEN];
+    CHECK(haltz_link_rate_pack(&a, p, sizeof p) == HALTZ_OK);
+    CHECK(p[0] == 2 && p[1] == 0x04 && p[4] == 0x01);
+    CHECK(haltz_link_rate_unpack(&b, p, sizeof p) == HALTZ_OK && b.mode == 2 &&
+          b.bits_per_s == 0x01020304u);
+    p[0] = 3;
+    CHECK(haltz_link_rate_unpack(&b, p, sizeof p) == HALTZ_ERR_BAD_VALUE);
+    p[0] = 1;
+    p[1] = p[2] = p[3] = p[4] = 0;
+    CHECK(haltz_link_rate_unpack(&b, p, sizeof p) == HALTZ_ERR_BAD_VALUE);
+    CHECK(haltz_link_rate_unpack(&b, p, 4) == HALTZ_ERR_BAD_LEN);
+
+    /* knob ranges */
+    haltz_bus_rate_t r = haltz_bus_rate(255);
+    CHECK(r.mode == HALTZ_LINK_FAST && r.spi_hz == 10000000u && r.uart_baud == 115200u);
+    CHECK(haltz_bus_rate(240).mode == HALTZ_LINK_FAST && haltz_bus_rate(240).step == 30);
+    r = haltz_bus_rate(239);
+    CHECK(r.mode == HALTZ_LINK_SLOW && r.spi_hz == HALTZ_BUS_SPI_SLOW_MAX &&
+          r.uart_baud == HALTZ_BUS_UART_SLOW_MAX);
+    r = haltz_bus_rate(120);
+    CHECK(r.mode == HALTZ_LINK_SLOW && r.spi_hz == HALTZ_BUS_SPI_SLOW_MIN &&
+          r.uart_baud == HALTZ_BUS_UART_SLOW_MIN);
+    r = haltz_bus_rate(119);
+    CHECK(r.mode == HALTZ_LINK_VISIBLE && r.spi_hz == 50 && r.uart_baud == 50);
+    r = haltz_bus_rate(0);
+    CHECK(r.mode == HALTZ_LINK_VISIBLE && r.spi_hz == 2 && r.uart_baud == 2);
+    /* steps of 8: noise inside a step changes nothing; never faster when turned down */
+    CHECK(haltz_bus_rate(64).spi_hz == haltz_bus_rate(71).spi_hz);
+    uint32_t prev = 0;
+    for (int k = 0; k < 256; k++) {
+        haltz_bus_rate_t q = haltz_bus_rate((uint8_t)k);
+        uint32_t v = q.mode == HALTZ_LINK_VISIBLE ? q.uart_baud : q.uart_baud + 100u;
+        CHECK(v >= prev);
+        prev = v;
+    }
+    haltz_link_rate_t l = haltz_bus_link_rate(&r, true);
+    CHECK(l.mode == HALTZ_LINK_VISIBLE && l.bits_per_s == 2);
+
+    /* timing */
+    CHECK(haltz_link_send_ms(115200, 64, false) == 6);
+    CHECK(haltz_link_send_ms(10, 1, false) == 1000 && haltz_link_send_ms(8, 1, true) == 1000);
+    CHECK(haltz_link_fallback_ms(HALTZ_LINK_FAST, 2, 100, false) == 0);
+    CHECK(haltz_link_fallback_ms(HALTZ_LINK_SLOW, 57600, 64, false) == 3000);
+    CHECK(haltz_link_fallback_ms(HALTZ_LINK_VISIBLE, 2, 20, false) == 400000); /* 4 x 100 s */
+
+    /* switching: master and peer, then a silent link falls back */
+    haltz_lr_t m, pe;
+    haltz_lr_init(&m, 115200, 20, false, 0);
+    haltz_lr_init(&pe, 115200, 20, false, 0);
+    haltz_link_rate_t fast = {HALTZ_LINK_FAST, 115200}, slow = {HALTZ_LINK_SLOW, 1200};
+    CHECK(!haltz_lr_request(&m, &fast, 10)); /* already */
+    CHECK(haltz_lr_request(&m, &slow, 10) && m.pending && m.now.mode == HALTZ_LINK_FAST);
+    CHECK(!haltz_lr_request(&m, &slow, 20)); /* asked already */
+    haltz_lr_peer_set(&pe, &slow, 30);
+    CHECK(pe.now.mode == HALTZ_LINK_SLOW && pe.switches == 1);
+    CHECK(haltz_lr_acked(&m, 40) && m.now.bits_per_s == 1200 && !m.pending);
+    CHECK(!haltz_lr_acked(&m, 41));
+    CHECK(haltz_lr_slack_ms(&m) == haltz_link_send_ms(1200, 20, false));
+    haltz_lr_good_frame(&m, 1000);
+    CHECK(!haltz_lr_fallback(&m, 3999)); /* 3 s since the last good frame */
+    CHECK(haltz_lr_fallback(&m, 4000) && m.now.mode == HALTZ_LINK_FAST &&
+          m.now.bits_per_s == 115200 && m.fallbacks == 1);
+    CHECK(!haltz_lr_fallback(&m, 9000) && haltz_lr_slack_ms(&m) == 0);
+    /* an unanswered request is given up */
+    CHECK(haltz_lr_request(&m, &slow, 10000));
+    CHECK(!haltz_lr_fallback(&m, 12999) && m.pending);
+    CHECK(!haltz_lr_fallback(&m, 13000) && !m.pending && m.now.mode == HALTZ_LINK_FAST);
+}
+
 int main(void) {
     struct {
         const char *name;
@@ -1708,6 +1920,9 @@ int main(void) {
         {"knob curve", test_knob_curve},
         {"keyboard link messages (HZI+)", test_kbd_msgs},
         {"module LEDs through 595 chains (HZI+)", test_leds_plus},
+        {"software UART for the VISIBLE bus (HZI+)", test_soft_uart},
+        {"bit-banged SPI master, mode 3 (HZI+)", test_bbspi},
+        {"LINK_RATE, bus knob ranges, switching and fallback (HZI+)", test_link_rate},
         {"encode then decode", test_encode_then_decode},
         {"decoder resync after garbage", test_resync_after_garbage},
         {"bad CRC rejected", test_bad_crc_rejected},

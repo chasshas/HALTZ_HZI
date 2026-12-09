@@ -28,6 +28,9 @@
 #include "freertos/task.h"
 
 #include "board_pins.h"
+#include "haltz/linkrate.h"
+#include "haltz_esp_uart.h"
+#include "panel.h"
 #include "haltz/board_ids.h"
 #include "haltz/msgs.h"
 #include "haltz/packet.h"
@@ -94,6 +97,13 @@ static uint32_t s_rx_frames, s_rx_crc, s_rx_bad, s_naks, s_tx_frames, s_dropped;
 static uint64_t s_tx_bytes;
 static int64_t s_last_warn_ms;
 
+/* HZI+ bus knob (haltz/linkrate.h): the link's rate, switched by LINK_RATE (task only, but
+ * send_frame runs under s_lock from any task: s_uart's write is safe for that). */
+#define RATE_EVERY_MS 300 /* look at the bus knob this often */
+static haltz_esp_uart_t s_uart;
+static haltz_lr_t s_lr;
+static int64_t s_next_rate_ms, s_last_tx_ms;
+
 static int64_t now_ms(void) {
     return esp_timer_get_time() / 1000;
 }
@@ -114,9 +124,13 @@ static void send_frame(uint8_t type, const uint8_t *payload, size_t len) {
     if (haltz_frame_encode(type, payload, len, frame, sizeof(frame), &n) != HALTZ_OK) {
         return;
     }
-    uart_write_bytes(UART_NUM, frame, n); /* one piece: no gap inside the frame */
+    if (!haltz_esp_uart_write(&s_uart, frame, n)) {
+        s_dropped++; /* the slowed wire is that far behind */
+        return;
+    }
     s_tx_frames++;
     s_tx_bytes += n;
+    s_last_tx_ms = now_ms();
 }
 
 static void send_packed(const haltz_io_cmd_t *c) {
@@ -241,6 +255,12 @@ static void do_reset(void) {
     s_have_speed = false;
     unlock();
     gpio_set_level(PIN_IO_EN, 0);
+    /* every link comes up at FAST (the board boots at FAST too) */
+    haltz_link_rate_t fast = {HALTZ_LINK_FAST, HALTZ_IO_BAUD};
+    lock();
+    haltz_esp_uart_apply(&s_uart, &fast);
+    unlock();
+    haltz_lr_init(&s_lr, HALTZ_IO_BAUD, HALTZ_LINK_LONGEST_UART, false, (uint32_t)now_ms());
     vTaskDelay(pdMS_TO_TICKS(HALTZ_IO_RESET_MS));
     uart_flush_input(UART_NUM);
     xQueueReset(s_uart_q);
@@ -302,13 +322,64 @@ static bool keyboard_connected(void) {
     return false;
 }
 
+/* The board ACKed a LINK_RATE: both ends switch now (ours once the frame is out). */
+static void rate_acked(void) {
+    if (!haltz_lr_acked(&s_lr, (uint32_t)now_ms())) {
+        return; /* a keepalive's ACK */
+    }
+    lock(); /* nobody writes while the pins change */
+    haltz_esp_uart_tx_done(&s_uart, 2000);
+    haltz_esp_uart_apply(&s_uart, &s_lr.now);
+    unlock();
+    printf("io: link rate %s, %" PRIu32 " bit/s\n",
+           s_lr.now.mode == HALTZ_LINK_FAST ? "FAST" : s_lr.now.mode == HALTZ_LINK_SLOW ? "SLOW" : "VISIBLE",
+           s_lr.now.bits_per_s);
+}
+
+/* The bus knob, and the keepalive while slowed. Task, link up. */
+static void rate_poll(int64_t now) {
+    if (now >= s_next_rate_ms) {
+        s_next_rate_ms = now + RATE_EVERY_MS;
+        haltz_bus_rate_t br = haltz_bus_rate(panel_bus_knob());
+        haltz_link_rate_t want = haltz_bus_link_rate(&br, false);
+        if (haltz_lr_request(&s_lr, &want, (uint32_t)now)) {
+            uint8_t p[HALTZ_MSG_LINK_RATE_LEN];
+            haltz_link_rate_pack(&s_lr.want, p, sizeof p);
+            lock();
+            send_frame(HALTZ_MSG_LINK_RATE, p, sizeof p);
+            unlock();
+            return;
+        }
+    }
+    if (s_lr.now.mode != HALTZ_LINK_FAST && !s_lr.pending) {
+        uint32_t fb = haltz_link_fallback_ms(s_lr.now.mode, s_lr.now.bits_per_s,
+                                             HALTZ_LINK_LONGEST_UART, false);
+        if (now - s_last_tx_ms >= fb / HALTZ_LINK_KEEPALIVE_DIV && haltz_esp_uart_tx_idle(&s_uart)) {
+            uint8_t p[HALTZ_MSG_LINK_RATE_LEN];
+            haltz_link_rate_pack(&s_lr.now, p, sizeof p);
+            lock();
+            send_frame(HALTZ_MSG_LINK_RATE, p, sizeof p); /* keepalive: the board ACKs */
+            unlock();
+        }
+    }
+}
+
 static void handle_rx(const haltz_frame_t *f) {
     s_last_rx_ms = now_ms();
+    haltz_lr_good_frame(&s_lr, (uint32_t)s_last_rx_ms);
     lock();
     s_rx_frames++;
     unlock();
 
     switch (f->type) {
+    case HALTZ_MSG_ACK: {
+        haltz_ack_t ack;
+        if (haltz_ack_unpack(&ack, f->payload, f->len) == HALTZ_OK &&
+            ack.type == HALTZ_MSG_LINK_RATE) {
+            rate_acked();
+        }
+        return;
+    }
     case HALTZ_MSG_HELLO: {
         haltz_hello_t h;
         if (haltz_hello_unpack(&h, f->payload, f->len) != HALTZ_OK || h.board_id != HALTZ_BOARD_IO) {
@@ -458,23 +529,17 @@ static void io_task(void *arg) {
             decoder_results(haltz_decoder_flush(&s_dec));
             warn("io: UART1 receive buffer overflowed, data lost\n");
         }
-        size_t avail = 0;
-        uart_get_buffered_data_len(UART_NUM, &avail);
-        while (avail > 0) {
-            int n = uart_read_bytes(UART_NUM, buf, avail < sizeof(buf) ? avail : sizeof(buf), 0);
-            if (n <= 0) {
-                break;
-            }
-            for (int i = 0; i < n; i++) {
+        for (size_t n; (n = haltz_esp_uart_read(&s_uart, buf, sizeof buf)) > 0;) {
+            for (size_t i = 0; i < n; i++) {
                 decoder_results(haltz_decoder_feed(&s_dec, buf[i]));
             }
             last_byte_ms = now_ms();
             flushed = false;
-            avail = avail > (size_t)n ? avail - (size_t)n : 0;
         }
 
         int64_t now = now_ms();
-        if (!flushed && now - last_byte_ms >= HALTZ_IO_IDLE_FLUSH_MS) {
+        if (!flushed &&
+            now - last_byte_ms >= haltz_esp_uart_flush_ms(&s_uart, HALTZ_IO_IDLE_FLUSH_MS)) {
             decoder_results(haltz_decoder_flush(&s_dec));
             flushed = true;
         }
@@ -503,9 +568,20 @@ static void io_task(void *arg) {
             }
             break;
         case IO_LINK_UP:
-            if (now - s_last_rx_ms > HALTZ_IO_DEAD_MS) {
-                link_fail("nothing from the I/O board for 1.5 s");
+            if (s_lr.now.mode == HALTZ_LINK_FAST) {
+                if (now - s_last_rx_ms > HALTZ_IO_DEAD_MS) {
+                    link_fail("nothing from the I/O board for 1.5 s");
+                    break;
+                }
+            } else if (haltz_lr_fallback(&s_lr, (uint32_t)now)) {
+                /* slowed and silent: both ends go back to FAST by themselves */
+                lock();
+                haltz_esp_uart_apply(&s_uart, &s_lr.now);
+                unlock();
+                link_fail("nothing at the slowed bus rate, back to FAST");
+                break;
             }
+            rate_poll(now);
             break;
         case IO_LINK_MISSING:
             if (now >= s_retry_ms) {
@@ -552,6 +628,8 @@ esp_err_t io_start(void) {
         return err;
     }
     gpio_pullup_en(PIN_IO_UART_RX); /* open RX idles high instead of picking up noise */
+    haltz_esp_uart_init(&s_uart, UART_NUM, PIN_IO_UART_TX, PIN_IO_UART_RX, HALTZ_IO_BAUD);
+    haltz_lr_init(&s_lr, HALTZ_IO_BAUD, HALTZ_LINK_LONGEST_UART, false, (uint32_t)now_ms());
     haltz_decoder_init(&s_dec);
     s_reason = "boot";
 

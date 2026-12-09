@@ -75,7 +75,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         images = {}
-        for name in ("hello", "echo", "spin", "play", "visitors"):
+        for name in ("hello", "echo", "spin", "play", "visitors", "busdemo"):
             out = tmp / f"{name}.hzp"
             subprocess.run([sys.executable, str(ROOT / "tools" / "hzasm.py"),
                             str(EXAMPLES / f"{name}.s"), "-o", str(out)], check=True,
@@ -204,6 +204,16 @@ def main():
         check("BUSDEMO started" in out, f"key 6 starts BUSDEMO\n{out}")
         rows = read_png(shot)
         check(text_row_lit(rows, 0) > 50 and text_row_lit(rows, 7, 2) > 0, "heading and typed text")
+
+        print("Bus knob (sim_bus.c): frames take their time on the wires below FAST")
+        for knob, drawn in (("255", True), ("130", True), ("112", False)):
+            shot = tmp / f"bus{knob}.png"
+            code, out = run(sim, ["-f", "150", "-b", knob, "-o", str(shot), str(images["busdemo"])], "")
+            rows = read_png(shot)
+            check((text_row_lit(rows, 0) > 50) == drawn,
+                  f"bus knob {knob}: heading {'drawn' if drawn else 'still on the wire'} after 2.5 s")
+            if knob == "130":
+                check(text_row_lit(rows, 29) > 1000, "status line while the bus is slow")
 
         print("Errors: a file that isn't a program image")
         bad = tmp / "bad.hzp"

@@ -11,6 +11,7 @@
  *     -o FILE   save the screen as PNG when quitting
  *     -s FILE   keep the programs' save areas in FILE (SAVE_READ / SAVE_WRITE)
  *     -c N      CPU knob at start (0-255; 0-7 paused, 248-255 full speed, the default)
+ *     -b N      bus knob at start (0-255; 240-255 FAST, the default; 120-239 SLOW; 0-119 VISIBLE)
  *     -a I[:R]  attract mode after I seconds without input, each demo for R seconds (default
  *               20); off without -a. \001 in -k TEXT waits a second (input in attract mode).
  *
@@ -22,7 +23,8 @@
  *
  * PC keys: the keyboard is the Bluetooth keyboard (Ctrl+Option+Backspace halts, as on the
  * boards). F12 (held) is the BOOT button, F11 saves a screenshot. HZI+ front panel: F5 / F6
- * turn the CPU knob down / up, F7 is the STEP button (S typed in the terminal too). Mouse: drag with the left
+ * turn the CPU knob down / up, F7 is the STEP button (S typed in the terminal too), F8 / F9
+ * turn the bus knob down / up (sim_bus.c: frames then take their time on the wires). Mouse: drag with the left
  * button = the thumbstick (from the screen's centre), right button = the stick click, wheel =
  * the knob. Typed into the terminal (then Enter): the S3's USB console keys (h c n x d).
  *
@@ -49,6 +51,8 @@
 #include "gpu_render.h"
 #include "gpu_state.h"
 #include "haltz/cart.h"
+#include "haltz/io_msgs.h"
+#include "haltz/msgs.h"
 #include "haltz/vm.h"
 #include "io.h"
 #include "io_keys.h"
@@ -151,12 +155,46 @@ static void keys_set(const haltz_io_keys_t *next) {
     s_keys = *next;
 }
 
+/* The bus knob: a keyboard state reaches the S3 after the keyboard link (KB_KEYS) and then
+ * the I/O link (IO_KEYS). In order, each when it has arrived. */
+#define KEY_QUEUE 64
+static struct {
+    haltz_io_keys_t k;
+    uint32_t due;
+} s_kq[KEY_QUEUE];
+static unsigned s_kq_head, s_kq_tail;
+
+static void keys_send(const haltz_io_keys_t *next) {
+    if (sim_bus_rate().mode == HALTZ_LINK_FAST && s_kq_head == s_kq_tail) {
+        keys_set(next);
+        return;
+    }
+    if (s_kq_head - s_kq_tail >= KEY_QUEUE) {
+        return; /* the wires are that far behind: drop it, like a full UART buffer */
+    }
+    uint8_t p[HALTZ_MSG_IO_KEYS_LEN];
+    size_t n = 0;
+    haltz_io_keys_pack(next, p, sizeof p, &n);
+    uint32_t t = sim_bus_send(SIM_BUS_KBD, HALTZ_MSG_KB_KEYS, p, n, 0);
+    t = sim_bus_send(SIM_BUS_IO_S3, HALTZ_MSG_IO_KEYS, p, n, t);
+    s_kq[s_kq_head % KEY_QUEUE].k = *next;
+    s_kq[s_kq_head % KEY_QUEUE].due = t;
+    s_kq_head++;
+}
+
+static void keys_poll(void) {
+    while (s_kq_tail != s_kq_head && (int32_t)(sim_ms() - s_kq[s_kq_tail % KEY_QUEUE].due) >= 0) {
+        keys_set(&s_kq[s_kq_tail % KEY_QUEUE].k);
+        s_kq_tail++;
+    }
+}
+
 static void keys_from_sdl(void) {
     const Uint8 *ks = SDL_GetKeyboardState(NULL);
     haltz_io_keys_t next = {0};
     for (int sc = HALTZ_IO_USAGE_FIRST; sc <= HALTZ_IO_USAGE_LAST; sc++) {
         if (!ks[sc] || sc == SDL_SCANCODE_F11 || sc == SDL_SCANCODE_F12 ||
-            (sc >= SDL_SCANCODE_F5 && sc <= SDL_SCANCODE_F7) ||
+            (sc >= SDL_SCANCODE_F5 && sc <= SDL_SCANCODE_F9) ||
             sc == SDL_SCANCODE_CAPSLOCK) {
             continue;
         }
@@ -171,7 +209,7 @@ static void keys_from_sdl(void) {
     }
     /* Caps Lock: the PC keeps the toggle (macOS reports the lock, not the key). */
     s_caps = (SDL_GetModState() & KMOD_CAPS) != 0;
-    keys_set(&next);
+    keys_send(&next);
 }
 
 /* -k: the key and Shift for a character (US layout). False if there's none. */
@@ -230,7 +268,7 @@ static void typed_keys_tick(const char *text, unsigned frame) {
     }
     if (down) {
         haltz_io_keys_t none = {0};
-        keys_set(&none);
+        keys_send(&none);
         down = false;
         next_frame = frame + KEY_FRAMES;
         return;
@@ -248,7 +286,7 @@ static void typed_keys_tick(const char *text, unsigned frame) {
         }
         haltz_io_keys_t k = {.modifiers = shift ? HALTZ_IO_MOD_LSHIFT : 0, .count = 1};
         k.usages[0] = usage;
-        keys_set(&k);
+        keys_send(&k);
         down = true;
         next_frame = frame + KEY_FRAMES;
         return;
@@ -317,7 +355,24 @@ static void bar_draw(int16_t sx, int16_t sy, uint8_t sbtn, uint8_t knob) {
     } else {
         snprintf(rate, sizeof rate, "%u/s", (unsigned)ips);
     }
-    snprintf(line2, sizeof line2, "   CPU %3u %-12s BUS %3u", s_cpu_knob, rate, panel_bus_knob());
+    haltz_bus_rate_t br = sim_bus_rate();
+    char bus[16];
+    if (br.mode == HALTZ_LINK_FAST) {
+        snprintf(bus, sizeof bus, "fast");
+    } else {
+        snprintf(bus, sizeof bus, "%u%s", (unsigned)(br.uart_baud >= 1000 ? br.uart_baud / 1000
+                                                                            : br.uart_baud),
+                 br.uart_baud >= 1000 ? "k" : "b/s");
+    }
+    /* the wires' bits: GPU MOSI, S3->I/O, I/O->S3, keyboard (* = high, as the LEDs) */
+    uint32_t t = sim_ms();
+    char w[SIM_BUS_WIRES + 1];
+    for (int i = 0; i < SIM_BUS_WIRES; i++) {
+        w[i] = sim_bus_level(i, t) ? '*' : '.';
+    }
+    w[SIM_BUS_WIRES] = '\0';
+    snprintf(line2, sizeof line2, "CPU %3u %-7s BUS %3u %-6s G%c O%c I%c K%c", s_cpu_knob, rate,
+             sim_bus_knob(), bus, w[0], w[1], w[2], w[3]);
     /* Third and fourth: the module LEDs (haltz/leds_plus.h). PC and opcode are numbers, bit 15
      * / 7 on the left; the GPU and I/O flags are in strip order, the first LED (QA) on the left. */
     uint16_t pc;
@@ -463,7 +518,7 @@ static void audio_cb(void *user, Uint8 *stream, int len) {
 static void usage(void) {
     fprintf(stderr,
             "usage: hzsim [-z scale] [-m] [-H] [-k text] [-f frames] [-o shot.png] [-s saves] [-c knob] "
-            "[-a idle[:run]] [program.hzp]\n");
+            "[-b knob] [-a idle[:run]] [program.hzp]\n");
     exit(1);
 }
 
@@ -497,6 +552,12 @@ int main(int argc, char **argv) {
             }
             s_cpu_knob = (uint8_t)k;
             sim_panel_set_cpu_knob(s_cpu_knob);
+        } else if (strcmp(a, "-b") == 0 && i + 1 < argc) {
+            int k = atoi(argv[++i]);
+            if (k < 0 || k > 255) {
+                usage();
+            }
+            sim_bus_set_knob((uint8_t)k);
         } else if (strcmp(a, "-a") == 0 && i + 1 < argc) {
             if (sscanf(argv[++i], "%d:%d", &attract_idle, &attract_run) < 1 || attract_idle < 1 ||
                 attract_run < 1) {
@@ -606,6 +667,12 @@ int main(int argc, char **argv) {
                                                                                     : -KNOB_STEP);
                         s_cpu_knob = (uint8_t)(k < 0 ? 0 : (k > 255 ? 255 : k));
                         sim_panel_set_cpu_knob(s_cpu_knob);
+                    } else if ((e.key.keysym.scancode == SDL_SCANCODE_F8 ||
+                                e.key.keysym.scancode == SDL_SCANCODE_F9) &&
+                               e.type == SDL_KEYDOWN) {
+                        int k = sim_bus_knob() +
+                                (e.key.keysym.scancode == SDL_SCANCODE_F9 ? 8 : -8);
+                        sim_bus_set_knob((uint8_t)(k < 0 ? 0 : (k > 255 ? 255 : k)));
                     } else if (e.key.keysym.scancode == SDL_SCANCODE_F7 &&
                                e.type == SDL_KEYDOWN && !e.key.repeat) {
                         sim_panel_step();
@@ -660,6 +727,7 @@ int main(int argc, char **argv) {
             sim_io_set_stick(stick_x, stick_y, stick_btn);
         }
         typed_keys_tick(keys, frame);
+        keys_poll();
         stdin_poll();
         launcher_tick(sim_ms());
 

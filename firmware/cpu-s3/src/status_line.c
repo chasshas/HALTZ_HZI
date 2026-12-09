@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "gpu.h"
+#include "haltz/linkrate.h"
 #include "io.h"
 #include "launcher.h"
 #include "panel.h"
@@ -20,10 +21,6 @@ static uint64_t s_gpu_bytes;
 static status_vals_t s_vals;
 static bool s_have_vals;
 
-/* The bus knob's range (hziplus-v1 section 5): 240-255 FAST, 120-239 SLOW, 0-119 VISIBLE. */
-static status_bus_t bus_range(uint8_t knob) {
-    return knob >= 240 ? STATUS_BUS_FAST : (knob >= 120 ? STATUS_BUS_SLOW : STATUS_BUS_VISIBLE);
-}
 
 static void measure(uint32_t now_ms) {
     gpu_stats_t g;
@@ -49,8 +46,11 @@ static void measure(uint32_t now_ms) {
     }
     v.io_up = io.state == IO_LINK_UP;
     v.io_interval_ms = io.have_speed ? io.speed.interval_ms : 0;
-    v.bus = bus_range(panel_bus_knob());
-    v.bus_bps = g.spi_hz;
+    haltz_bus_rate_t br = haltz_bus_rate(panel_bus_knob()); /* what the S3 asks the links for */
+    v.bus = br.mode == HALTZ_LINK_FAST   ? STATUS_BUS_FAST
+            : br.mode == HALTZ_LINK_SLOW ? STATUS_BUS_SLOW
+                                         : STATUS_BUS_VISIBLE;
+    v.bus_bps = br.uart_baud;
     s_frames = g.frames;
     s_gpu_bytes = g.tx_bytes;
     s_io_frames = io_frames;

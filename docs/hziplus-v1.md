@@ -179,17 +179,44 @@ What a visitor sees:
 | Range | Knob | GPU link (SPI) | I/O and keyboard links (UART) | What the LEDs show |
 |---|---|---|---|---|
 | FAST | 240-255 | 10 MHz (as now) | 115 200 baud | steady glow while busy |
-| SLOW | 120-239 | 78 kHz .. 10 MHz, hardware | 1 200 .. 115 200 baud, hardware | flicker per message |
+| SLOW | 120-239 | 78 kHz .. 5 MHz, hardware | 1 200 .. 57 600 baud, hardware | flicker per message |
 | VISIBLE | 0-119 | 2 .. 50 bit/s, S3 bit-bangs SCK/MOSI/CS and reads MISO | 2 .. 50 bit/s, software UART at both ends | every bit |
 - The keyboard link follows the I/O link: the I/O board passes the rate on.
 - At VISIBLE speed a normal frame takes minutes. A built-in **BUS DEMO** program sends tiny
   messages only (one character per key, one beep), so the whole path key -> keyboard link -> I/O ->
   CPU -> GPU link -> screen can be followed by eye.
+- **Built 2026-12-09 (PC tests and hzsim; the board code compiles but has never run):**
+  - Shared, platform-free (`haltz_proto`, tested in `haltz_proto_tests`): `haltz/linkrate.h`
+    (the knob is read in steps of 8, 15 steps per range, geometric; `haltz_lr_t`, the switch,
+    keepalive and fallback rules every link end follows), `haltz/softlink.h` (the software UART,
+    4 ticks per bit, re-syncs on every start bit; the mode 3 bit-bang SPI master, 2 ticks per
+    bit), LINK_RATE in `msgs.c`.
+  - `shared/haltz_esp` (ESP-IDF component for the S3 and the I/O board): `haltz_esp_uart`, a link
+    UART that runs on the hardware at FAST / SLOW and as the software UART (esp_timer, TX pin
+    taken over as a GPIO, the UART's receiver off) at VISIBLE.
+  - S3 `gpu.c` (HZI+ builds): every 300 ms the bus knob; a new rate goes to the GPU as LINK_RATE
+    at the old rate, then SLOW re-adds the SPI device at the new clock and VISIBLE frees the SPI
+    host and clocks SCK / MOSI / CS from an esp_timer. VISIBLE polls are 4 bytes, GPU_STATUS_REQ
+    once a minute; all health deadlines get two whole transactions at the bus rate. A reset goes
+    back to FAST.
+  - S3 `io.c`: LINK_RATE, the board's ACK, switch; while slowed a keepalive (the same LINK_RATE
+    again) when nothing was sent for a third of the fallback time; silent for the fallback time:
+    FAST and a new handshake. I/O `io_link.c`: ACK at the old rate, switch, pass the rate to
+    `kb_link.c`; periodic messages (IO_STATUS, SPEED, the refresh) every third of the fallback
+    time and stick / knob changes only on an idle wire, so keys are never stuck behind them.
+    I/O `kb_link.c` and the keyboard (`kbd-pico`, software UART on a repeating timer) do the same
+    on the keyboard link. The GPU only prints the new rate.
+  - hzsim (`sim_bus.c`): `-b N`, F8 / F9; every frame takes its time on its wire (one frame after
+    the other), the VM waits for its drawing and sound, keys arrive after the keyboard and I/O
+    links; the second line under the screen shows the four wires' bits (G O I K).
 
 ### Protocol v5 (shared by every link)
-1. `LINK_RATE` (0x04, S3 -> peer, 5 bytes: `mode` 0 FAST / 1 SLOW / 2 VISIBLE, `bits_per_s` u32).
-   The peer ACKs at the old rate; both switch right after the ACK. On the GPU link the Pico only
-   notes the mode (it is the SPI slave and follows any clock); on UART links both ends switch.
+1. `LINK_RATE` (0x04, master -> peer, 5 bytes: `mode` 0 FAST / 1 SLOW / 2 VISIBLE, `bits_per_s`
+   u32). The peer ACKs at the old rate; both switch right after the ACK. On the GPU link the Pico
+   only notes the mode (it is the SPI slave and follows any clock); on UART links both ends switch.
+   The master of the keyboard link is the I/O board. While slowed, the master sends the same
+   LINK_RATE again as a keepalive when it has been quiet for a third of the fallback time.
+   **Built.**
 2. **Fallback**: a link always comes up at FAST (HELLO, handshake, replay). If no good frame
    arrives for max(3 s, 4 x the longest frame time at the new rate), both ends go back to FAST on
    their own, and the S3 starts a new handshake.

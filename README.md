@@ -419,7 +419,8 @@ The VM runs at the Mac's speed (much faster than the S3 will) and the panel at 6
 use it to check behaviour, not timing. Options: `-z N` window scale, `-m` no sound, and for
 scripts `-H` (no window, no sound), `-k TEXT` (type keys), `-f N` (quit after N frames),
 `-o shot.png` (save the screen at the end), `-s saves.bin` (save areas), `-c N` (the HZI+
-CPU knob, 0-255; F5 / F6 turn it in the window, F7 or `S` in the terminal is STEP), `-a I[:R]`
+CPU knob, 0-255; F5 / F6 turn it in the window, F7 or `S` in the terminal is STEP), `-b N` (the
+bus knob; F8 / F9; below 240 frames take their real time on the wires), `-a I[:R]`
 (attract mode after I seconds without input, each demo R seconds; `\001` in `-k` waits a
 second). Under the screen: the knobs, then the module LEDs as `*` and `.` (PC and opcode as
 numbers, the GPU and I/O strips first LED on the left). Tests:

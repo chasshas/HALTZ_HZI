@@ -45,6 +45,21 @@ static bool on_main_thread(void) {
     return pthread_equal(pthread_self(), s_main_thread);
 }
 
+bool sim_on_main_thread(void) {
+    return on_main_thread();
+}
+
+/* The bus knob: the frame's time on the GPU link (the VM task waits for it). */
+static void wire_wait(uint8_t type, const uint8_t *payload, size_t n) {
+    if (on_main_thread()) {
+        return;
+    }
+    uint32_t arrive = sim_bus_send(SIM_BUS_GPU, type, payload, n, 0);
+    while ((int32_t)(arrive - sim_ms()) > 0) {
+        sim_sleep_us(10000);
+    }
+}
+
 haltz_err_t gpu_cmd(const haltz_gpu_cmd_t *cmd) {
     if (cmd == NULL || cmd->type == HALTZ_MSG_GPU_PRESENT ||
         cmd->type == HALTZ_MSG_GPU_STATUS_REQ) {
@@ -56,6 +71,7 @@ haltz_err_t gpu_cmd(const haltz_gpu_cmd_t *cmd) {
     if (err != HALTZ_OK) {
         return err;
     }
+    wire_wait(cmd->type, payload, n);
     static haltz_gpu_cmd_t rx; /* under s_lock */
     pthread_mutex_lock(&s_lock);
     err = haltz_gpu_cmd_unpack(&rx, cmd->type, payload, n);
@@ -83,6 +99,8 @@ haltz_err_t gpu_cmd(const haltz_gpu_cmd_t *cmd) {
 }
 
 uint16_t gpu_present(void) {
+    const uint8_t id_bytes[2] = {(uint8_t)(s_presents + 1u), (uint8_t)((s_presents + 1u) >> 8)};
+    wire_wait(HALTZ_MSG_GPU_PRESENT, id_bytes, sizeof id_bytes);
     pthread_mutex_lock(&s_lock);
     /* One PRESENT in flight: wait until the previous one is on the panel. The main thread
      * (the launcher) is the panel itself, so it never waits. */
@@ -168,7 +186,7 @@ void gpu_get_stats(gpu_stats_t *out) {
     memset(out, 0, sizeof *out);
     pthread_mutex_lock(&s_lock);
     out->state = GPU_LINK_UP;
-    out->spi_hz = 10000000u;
+    out->spi_hz = sim_bus_rate().spi_hz;
     out->peer_proto = HALTZ_PROTO_VERSION;
     out->link_ups = 1;
     out->presents = s_presents;

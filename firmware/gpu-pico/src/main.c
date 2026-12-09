@@ -377,6 +377,16 @@ static void handle_frame(const haltz_frame_t *f) {
     if (f->type == HALTZ_MSG_ACK || f->type == HALTZ_MSG_NAK) {
         return; /* not used towards the GPU */
     }
+    if (f->type == HALTZ_MSG_LINK_RATE) {
+        /* HZI+ bus knob: the SPI slave follows any clock, so the GPU only notes the rate. */
+        haltz_link_rate_t r;
+        if (haltz_link_rate_unpack(&r, f->payload, f->len) == HALTZ_OK) {
+            printf("link: the S3 now clocks the link at %lu Hz (%s)\n",
+                   (unsigned long)r.bits_per_s,
+                   r.mode == HALTZ_LINK_FAST ? "FAST" : r.mode == HALTZ_LINK_SLOW ? "SLOW" : "VISIBLE, bit-banged");
+        }
+        return;
+    }
     haltz_err_t err = haltz_gpu_cmd_unpack(&g_cmd, f->type, f->payload, f->len);
     if (err == HALTZ_OK) {
         err = gpu_state_check(&g_state, &g_cmd); /* 3D: pool full, mesh not defined, ... */

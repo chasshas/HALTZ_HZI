@@ -15,7 +15,7 @@ set(srcs
         "tunes.c"
         "ledfx.c")
 
-set(requires "bluepad32" "bluepad32_arduino" "arduino" "btstack" "haltz_proto"
+set(requires "bluepad32" "bluepad32_arduino" "arduino" "btstack" "haltz_proto" "haltz_esp"
         "esp_adc" "esp_driver_gpio" "esp_driver_ledc" "esp_driver_uart" "esp_timer"
         "console")
 

@@ -35,6 +35,9 @@ esp_err_t kb_link_start(void);
 bool kb_link_take_keys(haltz_io_keys_t *out);
 
 bool kb_link_up(void);
+/* HZI+ bus knob: the rate the I/O link now runs at; the keyboard link follows it (LINK_RATE to
+ * the keyboard, ACK, both switch). Any task. */
+void kb_link_set_rate(const haltz_link_rate_t *r);
 void kb_link_get_stats(kb_link_stats_t *out);
 
 #ifdef __cplusplus

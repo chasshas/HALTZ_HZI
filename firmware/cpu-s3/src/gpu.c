@@ -36,6 +36,10 @@
 
 #include "board_pins.h"
 #include "haltz/board_ids.h"
+#include "haltz/linkrate.h"
+#include "haltz/softlink.h"
+#include "panel.h"
+#include "plus_config.h"
 #include "haltz/msgs.h"
 #include "haltz/packet.h"
 
@@ -70,6 +74,21 @@
 #define EV_LINK  BIT1 /* the link state changed */
 
 /* ---- state ------------------------------------------------------------------------------- */
+
+/* HZI+ bus knob (haltz/linkrate.h). SLOW: the SPI clock lowered. VISIBLE: the SPI host is
+ * freed and the S3 wiggles SCK / MOSI / CS itself from an esp_timer, 2 ticks per bit
+ * (haltz/softlink.h); a transaction then takes seconds to minutes, and everything waits for
+ * it, which is the point. The GPU (SPI slave) follows any clock; LINK_RATE only tells it. */
+#define RATE_EVERY_MS      300
+#define VISIBLE_STATUS_MS  60000 /* GPU_STATUS_REQ this seldom at VISIBLE */
+#define VISIBLE_POLL_XFER  4     /* bytes: polls shrink from HALTZ_GPU_POLL_XFER */
+static haltz_link_rate_t s_rate = {HALTZ_LINK_FAST, GPU_SPI_HZ_BOOT};
+static haltz_bbspi_t s_bb;
+static esp_timer_handle_t s_bb_timer;
+static portMUX_TYPE s_bb_mux = portMUX_INITIALIZER_UNLOCKED;
+static volatile bool s_bb_on;
+static size_t s_bb_len;
+static int64_t s_next_rate_ms;
 
 static SemaphoreHandle_t s_lock;
 static EventGroupHandle_t s_events;
@@ -144,9 +163,14 @@ static int64_t now_ms(void) {
     return esp_timer_get_time() / 1000;
 }
 
-/* Extra time a slowed GPU may take for anything (0 at full speed). */
+/* Extra time a slowed GPU may take for anything (0 at full speed), and a slowed bus: two
+ * whole transactions at its rate. */
 static int64_t slack_ms(void) {
-    return s_have_speed ? (int64_t)s_speed.interval_ms : 0;
+    int64_t t = s_have_speed ? (int64_t)s_speed.interval_ms : 0;
+    if (s_rate.mode != HALTZ_LINK_FAST) {
+        t += 2 * (int64_t)haltz_link_send_ms(s_rate.bits_per_s, BUF_SIZE, true);
+    }
+    return t;
 }
 
 static void lock(void) {
@@ -226,6 +250,25 @@ static void finish_inflight(bool block) {
     if (s_inflight < 0) {
         return;
     }
+    if (s_bb_on) { /* VISIBLE: the timer clocks it out */
+        while (true) {
+            portENTER_CRITICAL(&s_bb_mux);
+            bool busy = haltz_bbspi_busy(&s_bb);
+            portEXIT_CRITICAL(&s_bb_mux);
+            if (!busy) {
+                break;
+            }
+            if (!block) {
+                return;
+            }
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+        int bb = s_inflight;
+        s_inflight = -1;
+        s_last_xfer_us = now_us();
+        feed_rx(s_rx[bb], s_bb_len);
+        return;
+    }
     spi_transaction_t *done = NULL;
     if (spi_device_get_trans_result(s_dev, &done, block ? portMAX_DELAY : 0) != ESP_OK) {
         return; /* still running */
@@ -271,12 +314,20 @@ static bool kick(bool check_busy) {
      * between frames). */
     size_t len = (s_fill_len + 3u) & ~(size_t)3u;
     memset(s_tx[s_fill] + s_fill_len, HALTZ_GPU_FILLER, len - s_fill_len);
-    spi_transaction_t *t = &s_trans[s_fill];
-    memset(t, 0, sizeof(*t));
-    t->length = len * 8;
-    t->tx_buffer = s_tx[s_fill];
-    t->rx_buffer = s_rx[s_fill];
-    esp_err_t err = spi_device_queue_trans(s_dev, t, portMAX_DELAY);
+    esp_err_t err = ESP_OK;
+    if (s_bb_on) {
+        s_bb_len = len;
+        portENTER_CRITICAL(&s_bb_mux);
+        haltz_bbspi_start(&s_bb, s_tx[s_fill], s_rx[s_fill], len);
+        portEXIT_CRITICAL(&s_bb_mux);
+    } else {
+        spi_transaction_t *t = &s_trans[s_fill];
+        memset(t, 0, sizeof(*t));
+        t->length = len * 8;
+        t->tx_buffer = s_tx[s_fill];
+        t->rx_buffer = s_rx[s_fill];
+        err = spi_device_queue_trans(s_dev, t, portMAX_DELAY);
+    }
     if (err != ESP_OK) {
         printf("gpu: spi_device_queue_trans: %s\n", esp_err_to_name(err));
         link_fail("SPI driver error");
@@ -456,9 +507,15 @@ static void handle_rx(const haltz_frame_t *f) {
 
 /* ---- driver task ------------------------------------------------------------------------- */
 
+static void rate_apply(const haltz_link_rate_t *r);
+
 static void do_reset(void) {
     finish_inflight(true);
     discard_fill();
+    if (s_rate.mode != HALTZ_LINK_FAST) {
+        haltz_link_rate_t fast = {HALTZ_LINK_FAST, GPU_SPI_HZ_BOOT};
+        rate_apply(&fast); /* every link comes up at FAST */
+    }
     printf("gpu: %s%sresetting the GPU (try %d of %d)\n", s_reason ? s_reason : "",
            s_reason ? ": " : "", s_tries + 1, HALTZ_GPU_HELLO_TRIES);
     gpio_set_level(PIN_GPU_PICO_RUN, 0);
@@ -590,14 +647,32 @@ static void do_up(void) {
     if (s_fill_len > 0 && now_us() - s_fill_since_us >= FLUSH_AFTER_US) {
         kick(true);
     }
+    if (HALTZ_PLUS && now >= s_next_rate_ms) { /* the bus knob exists on HZI+ only */
+        s_next_rate_ms = now + RATE_EVERY_MS;
+        haltz_bus_rate_t br = haltz_bus_rate(panel_bus_knob());
+        haltz_link_rate_t want = haltz_bus_link_rate(&br, true);
+        if (br.mode == HALTZ_LINK_FAST) {
+            want.bits_per_s = GPU_SPI_HZ_BOOT; /* FAST: the driver's normal clock */
+        }
+        if (want.mode != s_rate.mode || want.bits_per_s != s_rate.bits_per_s) {
+            uint8_t p[HALTZ_MSG_LINK_RATE_LEN];
+            haltz_link_rate_pack(&want, p, sizeof p);
+            emit(HALTZ_MSG_LINK_RATE, p, sizeof p); /* tells the GPU, at the old rate */
+            kick(true);
+            finish_inflight(true);
+            rate_apply(&want);
+            return;
+        }
+    }
     if (now >= s_next_status_ms) {
-        s_next_status_ms = now + STATUS_EVERY_MS;
+        s_next_status_ms = now + (s_rate.mode == HALTZ_LINK_VISIBLE ? VISIBLE_STATUS_MS
+                                                                    : STATUS_EVERY_MS);
         s_status_due = true;
         emit(HALTZ_MSG_GPU_STATUS_REQ, NULL, 0); /* goes out with the next flush */
     }
     if (s_status_due && s_inflight < 0 && s_fill_len == 0 &&
         now_us() - s_last_xfer_us >= POLL_EVERY_US) {
-        pad_fill(HALTZ_GPU_POLL_XFER);
+        pad_fill(s_bb_on ? VISIBLE_POLL_XFER : HALTZ_GPU_POLL_XFER);
         kick(true);
     }
 
@@ -666,6 +741,92 @@ static esp_err_t add_device(uint32_t hz) {
     return err;
 }
 
+static esp_err_t bus_init(void) {
+    spi_bus_config_t bus = {.mosi_io_num = PIN_GPU_MOSI,
+                            .miso_io_num = PIN_GPU_MISO,
+                            .sclk_io_num = PIN_GPU_SCK,
+                            .quadwp_io_num = -1,
+                            .quadhd_io_num = -1,
+                            .max_transfer_sz = BUF_SIZE};
+    esp_err_t err = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO);
+    if (err == ESP_OK) {
+        gpio_pulldown_en(PIN_GPU_MISO); /* an open MISO reads 0x00 = filler, never SYNC */
+    }
+    return err;
+}
+
+/* VISIBLE: one half bit. esp_timer task. */
+static void bb_tick(void *arg) {
+    (void)arg;
+    int miso = gpio_get_level(PIN_GPU_MISO);
+    portENTER_CRITICAL(&s_bb_mux);
+    haltz_bbspi_tick(&s_bb, miso);
+    int cs = s_bb.cs, sck = s_bb.sck, mosi = s_bb.mosi;
+    portEXIT_CRITICAL(&s_bb_mux);
+    gpio_set_level(PIN_GPU_MOSI, mosi);
+    gpio_set_level(PIN_GPU_SCK, sck);
+    gpio_set_level(PIN_GPU_CS, cs);
+}
+
+/* Switch the GPU link to a rate. Under the lock, nothing in flight. */
+static void rate_apply(const haltz_link_rate_t *r) {
+    esp_err_t err = ESP_OK;
+    if (r->mode == HALTZ_LINK_VISIBLE) {
+        if (!s_bb_on) {
+            spi_bus_remove_device(s_dev);
+            s_dev = NULL;
+            spi_bus_free(SPI2_HOST);
+            gpio_config_t out = {.pin_bit_mask = (1ull << PIN_GPU_SCK) | (1ull << PIN_GPU_MOSI) |
+                                                 (1ull << PIN_GPU_CS),
+                                 .mode = GPIO_MODE_OUTPUT};
+            gpio_config(&out);
+            gpio_set_level(PIN_GPU_CS, 1);
+            gpio_set_level(PIN_GPU_SCK, 1); /* mode 3: idles high */
+            gpio_set_level(PIN_GPU_MOSI, 1);
+            gpio_config_t in = {.pin_bit_mask = 1ull << PIN_GPU_MISO,
+                                .mode = GPIO_MODE_INPUT,
+                                .pull_down_en = GPIO_PULLDOWN_ENABLE};
+            gpio_config(&in);
+            haltz_bbspi_init(&s_bb);
+            if (s_bb_timer == NULL) {
+                esp_timer_create_args_t a = {.callback = bb_tick, .name = "gpu_bb"};
+                err = esp_timer_create(&a, &s_bb_timer);
+            }
+            s_bb_on = true;
+        } else {
+            esp_timer_stop(s_bb_timer);
+        }
+        if (err == ESP_OK) {
+            err = esp_timer_start_periodic(s_bb_timer, 500000ull / r->bits_per_s);
+        }
+        s_spi_hz = r->bits_per_s;
+    } else {
+        if (s_bb_on) {
+            esp_timer_stop(s_bb_timer);
+            s_bb_on = false;
+            gpio_reset_pin(PIN_GPU_SCK);
+            gpio_reset_pin(PIN_GPU_MOSI);
+            gpio_reset_pin(PIN_GPU_CS);
+            gpio_reset_pin(PIN_GPU_MISO);
+            err = bus_init();
+        } else {
+            err = spi_bus_remove_device(s_dev);
+        }
+        if (err == ESP_OK) {
+            err = add_device(r->bits_per_s);
+        }
+    }
+    if (err != ESP_OK) {
+        printf("gpu: can't switch the link to %" PRIu32 " Hz: %s\n", r->bits_per_s,
+               esp_err_to_name(err));
+        return;
+    }
+    s_rate = *r;
+    printf("gpu: link %s, %" PRIu32 " Hz\n",
+           r->mode == HALTZ_LINK_FAST ? "FAST" : r->mode == HALTZ_LINK_SLOW ? "SLOW" : "VISIBLE (bit-banged)",
+           s_spi_hz);
+}
+
 esp_err_t gpu_start(void) {
     if (s_lock != NULL) {
         return ESP_ERR_INVALID_STATE;
@@ -714,13 +875,7 @@ esp_err_t gpu_start(void) {
         return err;
     }
 
-    spi_bus_config_t bus = {.mosi_io_num = PIN_GPU_MOSI,
-                            .miso_io_num = PIN_GPU_MISO,
-                            .sclk_io_num = PIN_GPU_SCK,
-                            .quadwp_io_num = -1,
-                            .quadhd_io_num = -1,
-                            .max_transfer_sz = BUF_SIZE};
-    err = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO);
+    err = bus_init();
     if (err == ESP_OK) {
         err = add_device(GPU_SPI_HZ_BOOT);
     }
@@ -728,7 +883,6 @@ esp_err_t gpu_start(void) {
         printf("gpu: SPI host A setup failed: %s\n", esp_err_to_name(err));
         return err;
     }
-    gpio_pulldown_en(PIN_GPU_MISO); /* an open MISO reads 0x00 = filler, never SYNC */
 
     s_tries = 0;
     s_reason = NULL;
@@ -815,6 +969,7 @@ esp_err_t gpu_set_spi_hz(uint32_t hz) {
     }
     unlock();
     if (err == ESP_OK) {
+        s_rate.bits_per_s = s_spi_hz;
         printf("gpu: SPI clock now %" PRIu32 " Hz\n", s_spi_hz);
     }
     return err;

@@ -20,7 +20,7 @@ uint8_t panel_cpu_knob(void) {
 }
 
 uint8_t panel_bus_knob(void) {
-    return 255;
+    return sim_bus_knob(); /* sim_bus.c */
 }
 
 bool panel_step_take(void) {

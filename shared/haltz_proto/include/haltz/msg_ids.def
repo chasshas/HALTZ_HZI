@@ -15,7 +15,7 @@
 X(HELLO, 0x01, 7, 7)
 X(ACK, 0x02, 1, 1)
 X(NAK, 0x03, 2, 2)
-// 0x04 is kept for LINK_RATE (docs/hziplus-v1.md section 5, the bus knob).
+X(LINK_RATE, 0x04, 5, 5)
 X(SPEED, 0x05, 4, 4)
 
 // ---- GPU link, S3 -> GPU: control ----

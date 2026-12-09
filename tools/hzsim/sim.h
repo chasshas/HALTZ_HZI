@@ -15,6 +15,7 @@
 #include "haltz/gpu.h"
 #include "haltz/io_msgs.h"
 #include "haltz/leds_plus.h"
+#include "haltz/linkrate.h"
 
 /* ---- clock (shim.c) ---------------------------------------------------------------------- */
 
@@ -51,6 +52,20 @@ void sim_io_audio(int16_t *out, int n, int rate);
 void sim_io_leds(uint8_t chips[HALTZ_LEDS_IO_CHIPS]);
 /* Without an audio device: move the sequencer forward to now. */
 void sim_io_tick(void);
+
+/* ---- sim_bus.c: the HZI+ bus knob (haltz/linkrate.h) ---- */
+enum { SIM_BUS_GPU, SIM_BUS_S3_IO, SIM_BUS_IO_S3, SIM_BUS_KBD, SIM_BUS_WIRES };
+void sim_bus_set_knob(uint8_t knob);
+uint8_t sim_bus_knob(void);
+haltz_bus_rate_t sim_bus_rate(void);
+/* Put a frame on a wire, not before not_before_ms: when it has arrived (ms, sim_ms clock).
+ * At FAST: at once. */
+uint32_t sim_bus_send(int wire, uint8_t type, const uint8_t *payload, size_t len,
+                      uint32_t not_before_ms);
+/* The wire's level now (1 idle), for the link bar LEDs. */
+int sim_bus_level(int wire, uint32_t now_ms);
+/* True on the main thread (the window, the launcher): it never waits for a wire. */
+bool sim_on_main_thread(void);
 
 /* ---- sim_save.c: save areas (save_store.h) ---- */
 /* -s FILE: keep the save areas in FILE (read now, written after every SAVE_WRITE). */

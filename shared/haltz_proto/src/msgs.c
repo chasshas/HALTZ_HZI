@@ -189,6 +189,33 @@ haltz_err_t haltz_speed_unpack(haltz_speed_t *msg, const uint8_t *buf, size_t le
     return HALTZ_OK;
 }
 
+/* ---- LINK_RATE ------------------------------------------------------------------------ */
+
+haltz_err_t haltz_link_rate_pack(const haltz_link_rate_t *msg, uint8_t *buf, size_t cap) {
+    haltz_err_t err = check_pack(msg, buf, cap, HALTZ_MSG_LINK_RATE_LEN);
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    size_t pos = 0;
+    put_u8(buf, &pos, msg->mode);
+    put_u32le(buf, &pos, msg->bits_per_s);
+    return HALTZ_OK;
+}
+
+haltz_err_t haltz_link_rate_unpack(haltz_link_rate_t *msg, const uint8_t *buf, size_t len) {
+    haltz_err_t err = check_unpack(msg, buf, len, HALTZ_MSG_LINK_RATE_LEN);
+    if (err != HALTZ_OK) {
+        return err;
+    }
+    size_t pos = 0;
+    msg->mode = get_u8(buf, &pos);
+    msg->bits_per_s = get_u32le(buf, &pos);
+    if (msg->mode > HALTZ_LINK_VISIBLE || msg->bits_per_s == 0) {
+        return HALTZ_ERR_BAD_VALUE;
+    }
+    return HALTZ_OK;
+}
+
 /* ---- git hash helpers ------------------------------------------------------------------ */
 
 static int hex_value(char c) {

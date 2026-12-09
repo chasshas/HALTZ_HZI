@@ -12,6 +12,6 @@ idf_component_register(SRCS "main.c" "wiring_test.c"
                             "rc522.c" "mifare.c" "cart_card.c" "cart_slot.c" "burn_rx.c"
                             "../../gpu-pico/src/gpu_state.c"
                        INCLUDE_DIRS "../include"
-                       REQUIRES haltz_proto esp_psram spi_flash esp_partition esp_timer vfs nvs_flash
+                       REQUIRES haltz_proto haltz_esp esp_psram spi_flash esp_partition esp_timer vfs nvs_flash
                                 esp_driver_gpio esp_driver_spi esp_driver_uart esp_adc
                                 esp_driver_usb_serial_jtag)

@@ -106,6 +106,25 @@ typedef struct {
 haltz_err_t haltz_speed_pack(const haltz_speed_t *msg, uint8_t *buf, size_t cap);
 haltz_err_t haltz_speed_unpack(haltz_speed_t *msg, const uint8_t *buf, size_t len);
 
+/* ---- LINK_RATE (0x04): the bus knob (HZI+, docs/hziplus-v1.md section 5) ------------------ */
+/* The link's master (S3 on the GPU and I/O links, the I/O board on the keyboard link) -> peer.
+ * Payload: mode u8 | bits_per_s u32 LE. The peer ACKs at the old rate, then both switch.
+ * On the GPU link the GPU only notes it (the SPI slave follows any clock). Every link comes up
+ * at FAST; a link at another rate that hears no good frame for haltz_link_fallback_ms() goes
+ * back to FAST by itself (both ends), and the master starts a new handshake. */
+#define HALTZ_LINK_FAST    0u /* the normal rate: SPI 10 MHz, UART 115 200 baud */
+#define HALTZ_LINK_SLOW    1u /* the hardware's own clock, lowered */
+#define HALTZ_LINK_VISIBLE 2u /* 2-50 bit/s, the pins wiggled by software (haltz/softlink.h) */
+
+typedef struct {
+    uint8_t mode;        /* HALTZ_LINK_* */
+    uint32_t bits_per_s; /* SPI clock or UART baud; FAST: the link's normal rate */
+} haltz_link_rate_t;
+
+haltz_err_t haltz_link_rate_pack(const haltz_link_rate_t *msg, uint8_t *buf, size_t cap);
+/* BAD_VALUE for an unknown mode or bits_per_s 0. */
+haltz_err_t haltz_link_rate_unpack(haltz_link_rate_t *msg, const uint8_t *buf, size_t len);
+
 /* ---- git hash helpers ------------------------------------------------------------------ */
 /* Parse the first 8 hex characters of hex (upper or lower case) into out[4].
  * Returns HALTZ_ERR_BAD_VALUE (and zeroes out) if they are not 8 hex digits. */
