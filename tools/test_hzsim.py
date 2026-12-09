@@ -77,7 +77,9 @@ def main():
         images = {}
         for name in ("hello", "echo", "spin", "play", "visitors", "busdemo", "sort", "mandel",
                      "life", "snake", "piano", "scope", "stars", "banner", "racer", "maze3d",
-                     "meteor"):
+                     "meteor", "blocks", "bunker", "shadow", "voxel", "plasma", "fire", "matrix",
+                     "spiro", "firework", "mazegen", "hanoi", "bits", "bricks", "cave",
+                     "jukebox"):
             out = tmp / f"{name}.hzp"
             subprocess.run([sys.executable, str(ROOT / "tools" / "hzasm.py"),
                             str(EXAMPLES / f"{name}.s"), "-o", str(out)], check=True,
@@ -145,7 +147,7 @@ def main():
         code, out = run(sim, ["-f", "120", "-k", "\0341"], "")
         check("SNAKE started" in out, f"right turns the page, 1 is its first program\n{out}")
         code, out = run(sim, ["-f", "120", "-k", "\036\n"], "")
-        check("METEOR started" in out, f"up from the first program: the last one\n{out}")
+        check("JUKEBOX started" in out, f"up from the first program: the last one\n{out}")
 
         print("VISITORS: the save area lives on between runs (-s file, flash on the board)")
         saves = tmp / "saves.bin"
@@ -196,7 +198,7 @@ def main():
         print("Attract mode: the demos take turns, any key brings the list back")
         code, out = run(sim, ["-f", "450", "-a", "1:2"], "")
         turns = re.findall(r"attract mode, (\w+)", out)
-        check(turns[:3] == ["RACER", "SNAKE", "MAZE3D"], f"demos in turn: {turns}\n{out}")
+        check(turns[:3] == ["RACER", "BLOCKS", "BUNKER"], f"demos in turn: {turns}\n{out}")
         shot = tmp / "attract-key.png"
         code, out = run(sim, ["-f", "290", "-a", "2:30", "-k", "\x01\x01\x01x", "-o", str(shot)], "")
         check("attract mode, RACER" in out and "attract mode ended" in out
@@ -293,6 +295,58 @@ def main():
         rows = read_png(shot)
         check(lit(rows, 0, 40, 320, 240) > 400, "METEOR: the ship, rocks and stars")
         check(text_row_lit(rows, 0) > 50, "METEOR: the score")
+
+        print("Show programs, second set: each one's screen")
+
+        def shot_of(name, frames, keys=None):
+            shot = tmp / f"{name}.png"
+            args = ["-f", str(frames), "-o", str(shot)] + (["-k", keys] if keys else [])
+            code, out = run(sim, args + [str(images[name])], "")
+            check(code == 4, f"{name.upper()} still running ({code})\n{out}")
+            return read_png(shot)
+
+        def count(rows, x0, y0, x1, y1, test):
+            return sum(1 for y in range(y0, y1) for x in range(x0, x1)
+                       if test(rows[y][3 * x], rows[y][3 * x + 1], rows[y][3 * x + 2]))
+
+        rows = shot_of("blocks", 600)
+        check(text_row_lit(rows, 1) > 30 and text_row_lit(rows, 9) > 30, "BLOCKS: title, DEMO")
+        check(lit(rows, 94, 10, 226, 229) > 15000, "BLOCKS: the well")
+        rows = shot_of("blocks", 150, "\x01 ")
+        check(text_row_lit(rows, 9) > 30, "BLOCKS: a key starts a game (YOUR GAME)")
+        rows = shot_of("bunker", 200)
+        check(lit(rows, 0, 0, 320, 160) > 40000, "BUNKER: the view")
+        check(text_row_lit(rows, 21) > 30 and text_row_lit(rows, 28) > 30, "BUNKER: panel, frames")
+        rows = shot_of("shadow", 150)
+        white = count(rows, 0, 0, 320, 230, lambda r, g, b: r > 200 and g > 200 and b > 200)
+        check(white > 5000 and text_row_lit(rows, 29) > 50, f"SHADOW: frames play ({white})")
+        rows = shot_of("voxel", 120)
+        check(lit(rows, 0, 0, 320, 200) > 60000, "VOXEL: the landscape")
+        rows = shot_of("plasma", 150)
+        check(lit(rows, 0, 0, 320, 232) > 70000, "PLASMA: the plasma")
+        rows = shot_of("fire", 150)
+        red = count(rows, 0, 120, 320, 240, lambda r, g, b: r > 150 and r > b + 50)
+        check(red > 5000, f"FIRE: flames ({red})")
+        rows = shot_of("matrix", 200)
+        green = count(rows, 0, 0, 320, 240, lambda r, g, b: g > 100 and g > r + 40)
+        check(green > 500, f"MATRIX: green rain ({green})")
+        rows = shot_of("spiro", 300)
+        check(lit(rows, 0, 0, 320, 232) > 300, "SPIRO: a curve")
+        rows = shot_of("firework", 400)
+        check(lit(rows, 0, 10, 320, 190) > 50, "FIREWORK: sparks")
+        rows = shot_of("mazegen", 300)
+        check(lit(rows, 4, 0, 316, 232) > 40000 and text_row_lit(rows, 29) > 50, "MAZEGEN: maze")
+        rows = shot_of("hanoi", 200)
+        check(lit(rows, 10, 150, 310, 216) > 3000 and text_row_lit(rows, 1) > 50, "HANOI: discs")
+        rows = shot_of("bits", 120, "\t1")
+        yellow = count(rows, 13, 56, 43, 86, lambda r, g, b: r > 200 and g > 200 and b < 100)
+        check(yellow > 300 and text_row_lit(rows, 16) > 30, "BITS: key 1 lights lamp 128")
+        rows = shot_of("bricks", 120)
+        check(lit(rows, 16, 48, 304, 108) > 10000, "BRICKS: the wall")
+        rows = shot_of("cave", 200)
+        check(lit(rows, 0, 12, 320, 240) > 15000 and text_row_lit(rows, 0) > 50, "CAVE: rock")
+        rows = shot_of("jukebox", 200, "\x1c")
+        check(lit(rows, 0, 40, 320, 220) > 300 and text_row_lit(rows, 3) > 50, "JUKEBOX: a roll")
 
         print("Errors: a file that isn't a program image")
         bad = tmp / "bad.hzp"

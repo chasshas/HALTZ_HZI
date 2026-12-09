@@ -32,9 +32,12 @@
 static launcher_prog_t s_progs[LAUNCHER_MAX_PROGS];
 
 /* The demos of attract mode, in turn (titles of vm_builtins[]). */
-static const char *const k_attract[] = {"RACER",  "SNAKE",  "MAZE3D", "SORT",
-                                        "METEOR", "STARS",  "PIANO",  "MANDEL",
-                                        "LIFE",   "BANNER", "CUBE3D", "BUSDEMO"};
+static const char *const k_attract[] = {"RACER",  "BLOCKS",   "BUNKER", "SNAKE",
+                                        "VOXEL",  "MAZE3D",   "PLASMA", "SORT",
+                                        "SHADOW", "METEOR",   "FIRE",   "STARS",
+                                        "BRICKS", "PIANO",    "MAZEGEN", "MANDEL",
+                                        "MATRIX", "LIFE",     "CAVE",   "BANNER",
+                                        "FIREWORK", "CUBE3D", "BUSDEMO"};
 
 static uint32_t now_ms(void) {
     return (uint32_t)(esp_timer_get_time() / 1000);

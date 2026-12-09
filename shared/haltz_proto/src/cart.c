@@ -115,6 +115,29 @@ haltz_err_t haltz_cart_check(const uint8_t hdr[HALTZ_CART_HEADER_LEN], const uin
     return HALTZ_OK;
 }
 
+haltz_err_t haltz_cart_attached(const uint8_t *image, size_t len, const haltz_cart_header_t *h,
+                                const uint8_t **data, uint32_t *n) {
+    *data = NULL;
+    *n = 0;
+    size_t at = HALTZ_CART_HEADER_LEN + (size_t)h->length;
+    if (len <= at) {
+        return HALTZ_OK;
+    }
+    const uint8_t *p = image + at;
+    size_t rest = len - at;
+    if (rest < HALTZ_CART_DATA_HDR_LEN || memcmp(p, "HZDA", 4) != 0) {
+        return HALTZ_ERR_BAD_LEN;
+    }
+    uint32_t size = (uint32_t)p[4] | (uint32_t)p[5] << 8 | (uint32_t)p[6] << 16 |
+                    (uint32_t)p[7] << 24;
+    if (size > rest - HALTZ_CART_DATA_HDR_LEN) {
+        return HALTZ_ERR_BAD_LEN;
+    }
+    *data = p + HALTZ_CART_DATA_HDR_LEN;
+    *n = size;
+    return HALTZ_OK;
+}
+
 /* Byte offset in an area of 48-byte sectors starting at first_sector -> block number. */
 static int area_block(unsigned offset, unsigned first_sector, unsigned size) {
     if (offset >= size) {

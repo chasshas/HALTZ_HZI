@@ -82,6 +82,19 @@ def make_header(cart_type, title, body, key_id=0):
     return bytes(hdr)
 
 
+def data_block(data):
+    """The attached-data block that follows a body (vm-v1 section 7): "HZDA", u32 length, data."""
+    return b"HZDA" + len(data).to_bytes(4, "little") + bytes(data)
+
+
+def make_image(asm, cart_type, title, body, key_id=0):
+    """Header + body, then the data named by .attach (if any)."""
+    img = make_header(cart_type, title, body, key_id) + body
+    if asm.attach is not None:
+        img += data_block(asm.attach)
+    return img
+
+
 def split_operands(text):
     """Split at commas that are not inside quotes or brackets."""
     out, cur, depth, quote, i = [], "", 0, None, 0
@@ -136,6 +149,8 @@ class Assembler:
     def __init__(self):
         self.symbols = {}
         self.title = None
+        self.attach = None  # bytes of the .attach file
+        self.base_dir = pathlib.Path(".")
         self.pc = 0
         self.out = bytearray()
         self.final = False  # pass 2: unknown symbols are errors
@@ -353,6 +368,23 @@ class Assembler:
                 raise AsmError(f"title: up to {TITLE_LEN} printable ASCII characters")
             self.title = t
             return b""
+        if name == ".incbin":
+            if len(ops) != 1:
+                raise AsmError(".incbin takes one file name")
+            path = self.base_dir / self.string(ops[0]).decode("utf-8")
+            try:
+                return path.read_bytes()
+            except OSError as e:
+                raise AsmError(f".incbin: can't read {path}: {e.strerror}")
+        if name == ".attach":
+            if len(ops) != 1:
+                raise AsmError(".attach takes one file name")
+            path = self.base_dir / self.string(ops[0]).decode("utf-8")
+            try:
+                self.attach = path.read_bytes()
+            except OSError as e:
+                raise AsmError(f".attach: can't read {path}: {e.strerror}")
+            return b""
         if name == ".equ":
             if len(ops) != 2:
                 raise AsmError(".equ takes a name and a value")
@@ -397,7 +429,9 @@ class Assembler:
             raise AsmError(f"unknown instruction '{parts[0]}'")
         return self.encode(word, ops)
 
-    def run(self, lines, filename):
+    def run(self, lines, filename, base_dir=None):
+        if base_dir is not None:
+            self.base_dir = pathlib.Path(base_dir)
         for final in (False, True):
             self.final = final
             self.pc = 0
@@ -449,7 +483,7 @@ def main(argv=None):
     src = pathlib.Path(a.source)
     asm = Assembler()
     try:
-        body = asm.run(src.read_text().splitlines(), src.name)
+        body = asm.run(src.read_text().splitlines(), src.name, src.parent)
     except AsmError as e:
         print(e, file=sys.stderr)
         return 1
@@ -462,7 +496,7 @@ def main(argv=None):
         print("hzasm: --key-id only goes with --type key", file=sys.stderr)
         return 1
     out = pathlib.Path(a.output) if a.output else src.with_suffix(".hzp")
-    data = body if a.raw else make_header(CART_TYPES[a.type], title, body, a.key_id) + body
+    data = body if a.raw else make_image(asm, CART_TYPES[a.type], title, body, a.key_id)
     out.write_bytes(data)
 
     if a.listing == "-":
@@ -472,7 +506,8 @@ def main(argv=None):
             write_listing(asm, f)
     fits = "fits a CODE card" if len(body) <= CART_BODY_MAX else \
         f"too big for a CODE card ({CART_BODY_MAX} bytes): use it as a KEY program in flash"
-    print(f"hzasm: {out}: \"{title}\", {len(body)} bytes, {fits}", file=sys.stderr)
+    extra = f", {len(asm.attach)} bytes of data attached" if asm.attach is not None else ""
+    print(f"hzasm: {out}: \"{title}\", {len(body)} bytes{extra}, {fits}", file=sys.stderr)
     return 0
 
 

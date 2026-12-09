@@ -1,8 +1,10 @@
 # HZI+ v1: the exhibition build of HALTZ (proposal)
 
-Status: draft, rev 6, 2026-12-09. **All the software is written** (PC tests and hzsim pass, every
+Status: draft, rev 7, 2026-12-09. **All the software is written** (PC tests and hzsim pass, every
 firmware builds); **none of it has run on the boards yet**. What is left: the hardware (build
 order step 6), the HDMI bring-up, and the board checks in section 8.
+Rev 7: fifteen more show programs (section 6, item 5: BLOCKS, BUNKER, SHADOW, VOXEL and more),
+launcher up to 40 programs (four pages), attract mode takes turns with 23 demos.
 Rev 6: three 3D games (RACER, MAZE3D, METEOR: section 6, item 5); attract mode takes turns
 with twelve demos, the 3D games first.
 Rev 5: eight show programs (section 6, item 5), launcher pages, attract mode takes turns
@@ -281,7 +283,8 @@ Wiring, chips and the bit table: wiring-plus-v1.md "Module LEDs".
 ## 6. More for the exhibition
 In order of value:
 1. **Runs unattended.** Power on -> launcher. No input for 2 minutes -> attract mode: the demo
-   programs take turns (RACER, SNAKE, MAZE3D, SORT, METEOR, STARS, PIANO, MANDEL, LIFE, BANNER,
+   programs take turns (RACER, BLOCKS, BUNKER, SNAKE, VOXEL, MAZE3D, PLASMA, SORT, SHADOW,
+   METEOR, FIRE, STARS, BRICKS, PIANO, MAZEGEN, MANDEL, MATRIX, LIFE, CAVE, BANNER, FIREWORK,
    CUBE3D, BUS DEMO; rev 4 had CUBE3D, PLAY, BUS DEMO), any key returns to the launcher. Link recovery is
    already automatic. **Built** (`launcher.c`: `launcher_set_attract()`, `launcher_tick()`,
    `launcher_input()`; each demo 20 s; any key, console character or stick button ends it and
@@ -319,6 +322,21 @@ In order of value:
    | RACER | a 3D game: a car on a three-lane road; left / right change lane, cones, crates and oncoming cars to dodge, coins to take, faster as the score grows. The car stays put and the world comes at it: road pieces and trees go back to the far end, obstacles come from a pool of objects | GPU (the 3D layer), keyboard |
    | MAZE3D | a 3D game: walk through a hedge maze to the gem. Each round a new maze (random depth-first walk) and its wall mesh, built by the program (only faces next to a path: about 300 quads); a map in the corner (M). The demo keeps its right hand on the hedge | CPU (building the maze), GPU |
    | METEOR | a 3D game: fly a ship, shoot the rocks (Space), three shields; hit rocks become growing explosions; stars on the bitmap layer behind the 3D layer | GPU, keyboard, stick |
+   | BLOCKS | a falling-block stacking game (12 x 20 well, its own shapes' look and an original tune). Full rows flash and go; one BMP_COPY moves the rows above down. The demo is the CPU playing: for each shape it rates every turn and column (about 48 places, 3,500 instructions each) by rows, height, holes and bumps, and says how many it tried | CPU (the demo thinks between frames), keyboard |
+   | BUNKER | a first-person shooter drawn ray by ray: 160 rays a frame through a 32 x 24 map (DDA), textured walls in four shades (one OR a pixel), drones drawn behind nearer walls, 32-bit multiply / divide in software for them. The frame (160 x 80) is built in VM memory and sent as 80 rows, each doubled by BMP_COPY. Gun = 4 sprites, a red palette flash when hit, a map on the panel, frames a second. The demo walks a tour of the level (found by `gen_bunker.py`) and shoots | CPU (about 140,000 instructions a frame), bus: 26 KB a frame, GPU |
+   | SHADOW | a 1-bit video (like the shadow-art clips demo makers play on old computers), attached to the program image and read frame by frame with DATA_READ out of flash: each frame is the changed runs, one BMP_FILL each, kept in time with TIME_MS. The built-in clip (54 s, drawn by `gen_video.py`, original tune) can be replaced by any video: `gen_video.py --video FILE` | bus, GPU: runs a frame on the bottom row |
+   | VOXEL | flying over an island: for each column 43 steps out along the ray in the height map, near to far, painting whatever rises above what is drawn (the early-90s voxel landscape). Stick / arrows fly, the knob is the speed | CPU (about 200,000 instructions a frame) |
+   | PLASMA | the demo-scene plasma: drawn once from four sine waves, then moved by the palette alone (one PALETTE call a frame recolours the whole screen); four schemes | GPU: 2 messages move every pixel |
+   | FIRE | the demo-scene fire on an 80 x 61 heat field, 4 x 4 pixels a cell; the letters HZI+ burn | CPU, bus (16 KB a frame) |
+   | MATRIX | green code rain on the text layer, 120 single-character messages a frame; type a word and it appears in the rain | bus: many small messages |
+   | SPIRO | spirograph curves (hypotrochoids) drawn with SINCOS and BMP_LINE, closing exactly (an exact fraction for the wheel's angle) | CPU knob |
+   | FIREWORK | rockets, bursts of 32 sparks, up to 160 sparks with gravity and air, fading; a bang on the I/O board for each | GPU, I/O (sound) |
+   | MAZEGEN | a maze carved by a depth-first walk (the stack's depth on screen), then solved by a breadth-first wave (coloured by distance) and the way traced back | CPU, program knob |
+   | HANOI | the Towers of Hanoi by a subroutine that calls itself; the open calls are read from the stack pointer (GETSP) and shown as a bar | CPU (recursion) |
+   | BITS | for school visitors: eight lamps are the bits of a byte; decimal, hex, binary and the sum of the lit lamps; COUNT (the knob is the speed), FREE (keys 1-8) and QUIZ (make the number); the RGB LED shows the byte | I/O (LED), keyboard |
+   | BRICKS | knock out a wall with a ball and a bat; the program knob is the bat, like the first video games' paddles; the CPU plays the demo | knob, sprites |
+   | CAVE | one button: hold to climb; one BMP_COPY a frame scrolls the whole cave on the GPU, the program draws one new 2-pixel column | GPU (BMP_COPY of the whole screen), keyboard |
+   | JUKEBOX | six old tunes (Grieg, Beethoven, Petzold, Mozart, two folk songs) in two voices, sent once to the I/O board, which plays them by its own clock; the program follows along and draws a piano roll. The Mountain King is sent four times with shorter ticks, so it speeds up | I/O (sound), knob = volume |
 
    The three games, like SNAKE, play themselves (DEMO) until a key or the stick takes over, keep
    their best score in the save area (flash; the demo's scores don't count), and take keys

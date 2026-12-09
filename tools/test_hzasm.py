@@ -141,6 +141,52 @@ def test_examples(hzrun):
         check(run(hzrun, f"{d}/bad.hzp").returncode == 1, "hzrun refuses a bad CRC")
 
 
+def test_data(hzrun):
+    """.incbin puts a file into the body, .attach after it; DATA_SIZE and DATA_READ read it."""
+    with tempfile.TemporaryDirectory() as d:
+        d = pathlib.Path(d)
+        (d / "in.bin").write_bytes(b"INC\0")
+        (d / "att.bin").write_bytes(b"0123456789attached\0")
+        (d / "t.s").write_text("""
+        .attach "att.bin"
+        movi    r0, incd
+        sys     PRINT
+        sys     DATA_SIZE
+        movi8   r1, 0
+        sys     PRINT_NUM
+        movi8   r0, 10          ; offset 10, 9 bytes
+        movi8   r1, 0
+        movi    r2, buf
+        movi8   r3, 9
+        sys     DATA_READ
+        movi    r0, buf
+        sys     PRINT
+        movi    r0, 0x4000      ; past the end: refused
+        movi8   r1, 0
+        movi    r2, buf
+        movi8   r3, 1
+        sys     DATA_READ
+        movi8   r1, 0
+        sys     PRINT_NUM
+        halt
+incd:   .incbin "in.bin"
+buf:    .zero   12
+""")
+        check(hzasm.main([str(d / "t.s"), "-o", str(d / "t.hzp")]) == 0, ".attach / .incbin assemble")
+        img = (d / "t.hzp").read_bytes()
+        n = int.from_bytes(img[20:22], "little")
+        check(img[32 + n:32 + n + 8] == b"HZDA" + (19).to_bytes(4, "little"), "the data block follows the body")
+        r = run(hzrun, str(d / "t.hzp"))
+        check(r.returncode == 0 and r.stdout == "INC19attached8", f"DATA_READ output: {r.stdout!r}")
+        (d / "t.hzp").write_bytes(img[:-3])
+        r = run(hzrun, str(d / "t.hzp"))
+        check(r.returncode == 1, "a cut-short data block is refused")
+    for gen in ("gen_bunker.py", "gen_voxel.py", "gen_video.py"):
+        g = subprocess.run([sys.executable, str(ROOT / "tools" / gen), "--check"],
+                           capture_output=True, text=True)
+        check(g.returncode == 0, f"{gen}: its files are up to date\n{g.stdout}")
+
+
 def test_errors():
     cases = {
         "far: bra far2\n .zero 200\nfar2: nop": "range -128..127",
@@ -179,6 +225,7 @@ def main():
     check(gen.returncode == 0, "firmware/cpu-s3/src/vm_builtin.c is up to date")
     for name, fn in (("opcode round trip", lambda: test_roundtrip(hzrun)),
                      ("examples", lambda: test_examples(hzrun)),
+                     ("data: .incbin, .attach, DATA_READ", lambda: test_data(hzrun)),
                      ("errors and expressions", test_errors)):
         before = fails
         fn()

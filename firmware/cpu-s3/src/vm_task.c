@@ -323,6 +323,10 @@ static void begin(const uint8_t *image, size_t len, const mifare_card_t *card) {
     s_host.save_size = 0; /* built-in program: no card */
     s_host.save_flash = false;
     memcpy(s_host.title, h.title, sizeof s_host.title);
+    if (haltz_cart_attached(image, len, &h, &s_host.data, &s_host.data_len) != HALTZ_OK) {
+        s_host.data = NULL; /* vm_run_image checked it already */
+        s_host.data_len = 0;
+    }
     memset(&s_host.card, 0, sizeof s_host.card);
     if (card != NULL) { /* from a card: its save area belongs to the program */
         s_host.save_size = HALTZ_CART_SAVE_LEN;
@@ -564,6 +568,12 @@ static haltz_err_t run(const uint8_t *image, size_t len, const mifare_card_t *ca
     }
     if (h.type != HALTZ_CART_CODE) {
         return HALTZ_ERR_BAD_VALUE; /* KEY programs need the flash store (not yet) */
+    }
+    const uint8_t *data;
+    uint32_t data_len;
+    err = haltz_cart_attached(image, len, &h, &data, &data_len);
+    if (err != HALTZ_OK) {
+        return err;
     }
     if (s_active) {
         return HALTZ_ERR_BUSY;

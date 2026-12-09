@@ -78,6 +78,18 @@ uint16_t haltz_cart_crc(const uint8_t hdr[HALTZ_CART_HEADER_LEN], const uint8_t 
 haltz_err_t haltz_cart_check(const uint8_t hdr[HALTZ_CART_HEADER_LEN], const uint8_t *body,
                              size_t len, haltz_cart_header_t *h);
 
+/* Attached data (docs/vm-v1.md section 7): a program image in flash or in a file may be
+ * followed by a block of data that the program reads with SYS DATA_READ; it is not loaded into
+ * VM memory, so it may be far larger than 64 KB (a video, a long tune, maps). Layout right
+ * after the body: "HZDA", u32 length (little-endian), then the bytes. Cards have none. */
+#define HALTZ_CART_DATA_HDR_LEN 8u
+
+/* The attached data of a checked image of len bytes (header + body + ...): *data and *n, or
+ * NULL and 0 when nothing follows the body. HALTZ_ERR_BAD_LEN if something follows that is
+ * not a whole data block (wrong magic or cut short). */
+haltz_err_t haltz_cart_attached(const uint8_t *image, size_t len, const haltz_cart_header_t *h,
+                                const uint8_t **data, uint32_t *n);
+
 /* MIFARE block number for a byte offset in the body (0-623) or the save area (0-95), so the
  * reader can skip the sector trailers. -1 if the offset is past the end. The byte is at
  * offset % 16 in that block. */

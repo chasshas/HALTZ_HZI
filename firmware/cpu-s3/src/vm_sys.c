@@ -435,6 +435,21 @@ haltz_vm_sys_result_t vm_sys_call(haltz_vm_t *vm, uint8_t num, void *user) {
         R(1) = h->save_size;
         return HALTZ_VM_SYS_OK;
 
+    /* ---- attached data (in the image, flash or PSRAM) ---- */
+    case HALTZ_SYS_DATA_SIZE:
+        R(0) = (uint16_t)h->data_len;
+        R(1) = (uint16_t)(h->data_len >> 16);
+        return HALTZ_VM_SYS_OK;
+    case HALTZ_SYS_DATA_READ: {
+        uint32_t off = (uint32_t)R(0) | (uint32_t)R(1) << 16;
+        uint16_t addr = R(2), n = R(3);
+        if (off > h->data_len || n > h->data_len - off || !haltz_vm_buf_ok(addr, n)) {
+            return done(vm, HALTZ_ERR_BAD_VALUE);
+        }
+        memcpy(&vm->mem[addr], h->data + off, n);
+        return done(vm, HALTZ_OK);
+    }
+
     default:
         break;
     }

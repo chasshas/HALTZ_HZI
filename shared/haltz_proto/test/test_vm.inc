@@ -50,7 +50,7 @@ static void test_vm_tables(void) {
             CHECK(s->num == n && s->args <= 6 && s->results <= 3 && s->name != NULL);
         }
     }
-    CHECK(calls == 53); /* update when vm_syscalls.def grows */
+    CHECK(calls == 55); /* update when vm_syscalls.def grows */
     CHECK(strcmp(haltz_vm_sys_info(HALTZ_SYS_PRINT)->name, "PRINT") == 0);
     CHECK(haltz_vm_sys_info(HALTZ_SYS_KEY_GET)->results == 3);
     CHECK(haltz_vm_sys_info(0x07) == NULL);
@@ -605,6 +605,27 @@ static void test_cart(void) {
     body[299] ^= 1;
     body[300] ^= 1; /* past the length: not covered */
     CHECK(haltz_cart_check(hdr, body, sizeof body, NULL) == HALTZ_OK);
+
+    /* Attached data after the body (DATA_READ). */
+    {
+        static uint8_t img[HALTZ_CART_HEADER_LEN + 4 + HALTZ_CART_DATA_HDR_LEN + 5];
+        haltz_cart_header_t a = {.type = HALTZ_CART_CODE, .title = "D", .length = 4};
+        CHECK(haltz_cart_header_pack(&a, body, img) == HALTZ_OK);
+        memcpy(img + HALTZ_CART_HEADER_LEN, body, 4);
+        const uint8_t *d;
+        uint32_t dn;
+        CHECK(haltz_cart_attached(img, HALTZ_CART_HEADER_LEN + 4, &a, &d, &dn) == HALTZ_OK);
+        CHECK(d == NULL && dn == 0);
+        uint8_t *blk = img + HALTZ_CART_HEADER_LEN + 4;
+        memcpy(blk, "HZDA\x05\0\0\0hello", 13);
+        CHECK(haltz_cart_attached(img, sizeof img, &a, &d, &dn) == HALTZ_OK);
+        CHECK(d == blk + 8 && dn == 5 && memcmp(d, "hello", 5) == 0);
+        CHECK(haltz_cart_attached(img, sizeof img - 1, &a, &d, &dn) == HALTZ_ERR_BAD_LEN);
+        CHECK(haltz_cart_attached(img, HALTZ_CART_HEADER_LEN + 7, &a, &d, &dn) ==
+              HALTZ_ERR_BAD_LEN);
+        blk[0] = 'X';
+        CHECK(haltz_cart_attached(img, sizeof img, &a, &d, &dn) == HALTZ_ERR_BAD_LEN);
+    }
 
     /* A 16-character title fills the field with no 0. */
     haltz_cart_header_t k = {.type = HALTZ_CART_KEY, .title = "ABCDEFGHIJKLMNOP",

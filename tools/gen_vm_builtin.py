@@ -38,6 +38,21 @@ PROGRAMS = [
     ("tools/vm-examples/racer.s", "3D road race: dodge, grab coins"),
     ("tools/vm-examples/maze3d.s", "Find the gem in a 3D hedge maze"),
     ("tools/vm-examples/meteor.s", "3D space: shoot the rocks"),
+    ("tools/vm-examples/blocks.s", "Stack the falling shapes; CPU demo"),
+    ("tools/vm-examples/bunker.s", "First-person shooter, ray by ray"),
+    ("tools/vm-examples/shadow.s", "1-bit video streamed from flash"),
+    ("tools/vm-examples/voxel.s", "Fly over a voxel island"),
+    ("tools/vm-examples/plasma.s", "Plasma moved by the palette alone"),
+    ("tools/vm-examples/fire.s", "Demo-scene fire, burning letters"),
+    ("tools/vm-examples/matrix.s", "Green code rain on the text layer"),
+    ("tools/vm-examples/spiro.s", "Spirograph curves with SINCOS"),
+    ("tools/vm-examples/firework.s", "160 sparks with gravity and air"),
+    ("tools/vm-examples/mazegen.s", "Carve a maze, solve it (BFS)"),
+    ("tools/vm-examples/hanoi.s", "Towers of Hanoi by recursion"),
+    ("tools/vm-examples/bits.s", "How a computer counts: 8 bits"),
+    ("tools/vm-examples/bricks.s", "Break the wall; the knob is the bat"),
+    ("tools/vm-examples/cave.s", "One-button cave flight"),
+    ("tools/vm-examples/jukebox.s", "Classic tunes in two voices"),
 ]
 DESC_MAX = 35
 
@@ -51,9 +66,9 @@ def generate():
             raise SystemExit(f"{rel}: description must be up to {DESC_MAX} plain ASCII characters")
         src = ROOT / rel
         asm = hzasm.Assembler()
-        body = asm.run(src.read_text().splitlines(), src.name)
+        body = asm.run(src.read_text().splitlines(), src.name, src.parent)
         title = asm.title or src.stem.upper()
-        image = hzasm.make_header(0, title, body) + body
+        image = hzasm.make_image(asm, 0, title, body)
         out.append(f"/* {rel}: \"{title}\", {len(body)} bytes of program */")
         out.append(f"static const uint8_t k_prog{i}[{len(image)}] = {{")
         for k in range(0, len(image), 16):

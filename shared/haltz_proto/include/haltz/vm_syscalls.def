@@ -76,3 +76,8 @@ X(VOLUME, 0x55, 2, 1)
 X(SAVE_READ, 0x60, 3, 1)
 X(SAVE_WRITE, 0x61, 3, 1)
 X(CART_INFO, 0x62, 0, 2)
+
+// ---- attached data (read-only, after the program image: docs/vm-v1.md section 7) ----
+// DATA_SIZE: bytes attached (low, high). DATA_READ: offset low, offset high, addr, n.
+X(DATA_SIZE, 0x68, 0, 2)
+X(DATA_READ, 0x69, 4, 1)

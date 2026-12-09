@@ -29,6 +29,8 @@ typedef struct {
     bool save_flash;      /* the save area is in flash under the title (save_store.h) */
     mifare_card_t card;   /* the card the program came from (save_size > 0, !save_flash) */
     char title[17];       /* the program's title (HALTZ_CART_TITLE_LEN + 1) */
+    const uint8_t *data;  /* attached data (DATA_READ), in the image; NULL = none */
+    uint32_t data_len;
 } vm_host_t;
 
 /* The system call handler (haltz_vm_sys_fn); user is the vm_host_t. Runs in the VM task. */

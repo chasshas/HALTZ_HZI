@@ -1,6 +1,7 @@
 # HALTZ VM v1 (provisional)
 
-Status: draft, rev 3, 2026-12-08.
+Status: draft, rev 4, 2026-12-09.
+Rev 4: attached data (section 7) and DATA_SIZE / DATA_READ (0x68-0x69); assembler `.incbin` and `.attach`.
 Rev 3: SINCOS (0x05) and the 3D layer calls G3D_* (0x34-0x3C, docs/gpu-hdmi-3d-v1.md section 7).
 Rev 2: S3 side written (section 11). Goes with architecture-v1.md (CPU and Cartridges sections), gpu-protocol-v1.md and io-protocol-v1.md.
 Covers the HALTZ virtual CPU that runs programs on the S3: the machine, the instruction set and its encoding, the system calls, how a program is stopped and inspected, the program image and cartridge formats, and the assembler and PC tools.
@@ -290,6 +291,12 @@ When the program ends, the kernel puts the system LED pattern and volumes back.
 | 0x61 | SAVE_WRITE | offset, addr, n | error | writes n bytes from memory to the save area on the card. Slow (each touched 16-byte block is a card write) and the card wears (about 100,000 writes per block), so save on purpose, never every frame. Yields. BUSY: no card |
 | 0x62 | CART_INFO | - | type, save size | type of the card that started the program (section 7); save size 96, or 0 if there is no card |
 
+**Attached data** (read-only bytes after the program image, section 7: a video, a long tune, maps; any size, not loaded into the 64 KB)
+| No | Call | Arguments | Results | Does |
+|---|---|---|---|---|
+| 0x68 | DATA_SIZE | - | low, high | bytes attached (32 bits); 0 if none |
+| 0x69 | DATA_READ | offset low, offset high, addr, n | error | copies n bytes from the 32-bit offset into memory; past the end or a buffer past 0xFFFF: BAD_VALUE and nothing is copied |
+
 Numbers 0x80-0xFF are kept for system ROM routines (architecture-v1: shared routines in S3 flash that cards can call). Not designed yet.
 
 **Suggested register use** (not enforced; only system calls have fixed rules): subroutines take arguments in r0-r3 and return in r0, may change r0-r3, and keep r4-r7. The examples follow this.
@@ -314,6 +321,8 @@ One format for everything: a 32-byte header, then the body. A CODE card stores i
 - CODE: the body is the program, loaded at 0x0000 and started there.
 - KEY: the card only names a program in flash (`key_id`); its body may be empty. The flash program is itself a CODE image (planned path: `/progs/<key_id as 8 hex digits>.hzp` on the LittleFS partition, architecture-v1 step 7). For anything bigger than 624 bytes.
 - DATA: saves, settings, a profile. Not runnable; the launcher shows it as data.
+
+**Attached data** (rev 4). An image in flash or in a file may go on after the body with a data block: `HZDA`, u32 length (little-endian), then the bytes. The header's CRC doesn't cover it; the length must fit what follows (`haltz_cart_attached()`, else HALTZ_ERR_BAD_LEN and the image is refused). The program reads it with DATA_READ; it never enters VM memory, so it can be megabytes (SHADOW's video). Cards have none. `hzasm.py` writes it from `.attach "file"`; `gen_vm_builtin.py` builds it into the firmware with the program.
 
 ## 8. Cartridge layout (MIFARE Classic 1K)
 1 KB = 16 sectors x 4 blocks x 16 bytes. Block 0 is the manufacturer block (UID, read-only); block 3 of every sector is its trailer (keys and access bits). That leaves 752 bytes:
@@ -353,6 +362,8 @@ msg:    .asciz  "HI\n"            ; string with a 0 at the end (.ascii: without)
 table:  .word   start, 0x1234     ; 16-bit words, little-endian
 bytes:  .byte   1, 2, 'A', "text" ; bytes and strings
 buf:    .zero   32                ; 32 zero bytes (.ds)
+tex:    .incbin "walls.bin"       ; a file's bytes, here in the body (path from the source's folder)
+        .attach "clip.hzv"        ; a file attached after the image (DATA_READ), any size
         .org    0x0400            ; pad with zeros up to an address
 ```
 - Mnemonics, registers and call names ignore case; labels don't. Immediates may be written with or without `#`.
@@ -366,7 +377,7 @@ buf:    .zero   32                ; 32 zero bytes (.ds)
 - `build-host/haltz_proto_tests`: the ALU and every flag against a reference model written differently (14 values x 14 values x carry in x 17 operations), every branch condition after CMP, immediates, memory and wrap-around, stack and calls, every stop and fault, system call plumbing, the disassembler, the CRC-16 check value, the image header rules and the card block map.
 - `tools/test_hzasm.py`: every instruction assembled, disassembled by the C disassembler and assembled again must give the same bytes (assembler, .def files and `vm.c` agree); the examples run with the expected output; assembler errors.
 - `hzsim` (`tools/hzsim`, needs SDL2: `cmake -S tools/hzsim -B build-sim`, then `cmake --build build-sim`): the whole computer on the PC, for work without the boards. It runs the S3's own `vm_task.c`, `vm_sys.c`, `con_term.c`, `io_keys.c`, `gpu_cmds.c` and `io_cmds.c` (through a small ESP-IDF / FreeRTOS shim on POSIX threads), the GPU's `gpu_state.c` and `gpu_render.c` in a window at 60 Hz, and the I/O board's `tunes.c` and `ledfx.c` on the PC's speakers and a LED square under the screen. Every command is packed and unpacked with the shared pack rules on the way, as on the links. The PC keyboard is the Bluetooth keyboard; mouse drag = stick, right click = stick button, wheel = knob, F12 = BOOT, F11 = screenshot; the terminal is the USB console. Real time, not simulated: the VM runs at the PC's speed (SPIN shows 15-25 million instructions per second on HZI). `-H` (headless), `-k`, `-f` and `-o shot.png` are for scripts; `tools/test_hzsim.py` runs the examples in it and checks the screens.
-- Examples: `tools/vm-examples/hello.s` (122 bytes: text, a loop, a recursive factorial) and `echo.s` (keys, FRAME). The show programs (`sort.s`, `mandel.s`, `life.s`, `snake.s`, `piano.s`, `scope.s`, `stars.s`, `banner.s`, docs/hziplus-v1.md section 6) are larger examples of the bitmap, tile and sprite calls, sound, saves, SINCOS and getsp / setsp; the 3D games (`racer.s`, `maze3d.s`, `meteor.s`) of the G3D_* calls, with object pools, a mesh built at run time (MAZE3D) and KEY_HELD. Two lessons from them: CLS fills with the colours last set by COLOR (an opaque background then hides the bitmap), and the console's cursor shows until a program sends COLOR (which flushes the console) and then TEXT_CURSOR off.
+- Examples: `tools/vm-examples/hello.s` (122 bytes: text, a loop, a recursive factorial) and `echo.s` (keys, FRAME). The show programs (`sort.s`, `mandel.s`, `life.s`, `snake.s`, `piano.s`, `scope.s`, `stars.s`, `banner.s`, docs/hziplus-v1.md section 6) are larger examples of the bitmap, tile and sprite calls, sound, saves, SINCOS and getsp / setsp; the 3D games (`racer.s`, `maze3d.s`, `meteor.s`) of the G3D_* calls, with object pools, a mesh built at run time (MAZE3D) and KEY_HELD. The second set (`blocks.s`, `bunker.s`, `shadow.s`, `voxel.s` and eleven more) shows a ray caster and a voxel renderer writing a frame in VM memory and sending it as rows (BMP_PIXELS, then BMP_COPY to double them), 32-bit multiply and divide in software (bunker.s `umul`, `sdiv`), palette animation (plasma.s), attached data (shadow.s) and `.incbin` tables made by `tools/gen_bunker.py` and `gen_voxel.py`. Two lessons from them: CLS fills with the colours last set by COLOR (an opaque background then hides the bitmap), and the console's cursor shows until a program sends COLOR (which flushes the console) and then TEXT_CURSOR off.
 
 ## 11. S3 side
 Written 2026-11-22 (`firmware/cpu-s3/src/vm_task.c`, `vm_sys.c`, API in `vm_task.h`); not yet run on the boards, but run in `hzsim` (section 10) with HELLO, ECHO, SPIN and PLAY, the monitor included.

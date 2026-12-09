@@ -114,9 +114,25 @@ static int load_file(const char *path) {
         fprintf(stderr, "hzsim: can't open %s: %s\n", path, strerror(errno));
         return -1;
     }
-    static uint8_t buf[HALTZ_CART_HEADER_LEN + HALTZ_VM_MEM_SIZE + 1];
-    size_t n = fread(buf, 1, sizeof buf, f);
+    /* The whole file: a program may carry attached data (DATA_READ) of any size. */
+    size_t cap = 1 << 16, n = 0, got;
+    uint8_t *buf = malloc(cap);
+    while (buf != NULL && (got = fread(buf + n, 1, cap - n, f)) > 0) {
+        n += got;
+        if (n == cap) {
+            cap *= 2;
+            uint8_t *nb = realloc(buf, cap);
+            if (nb == NULL) {
+                free(buf);
+            }
+            buf = nb;
+        }
+    }
     fclose(f);
+    if (buf == NULL) {
+        fprintf(stderr, "hzsim: %s: out of memory\n", path);
+        return -1;
+    }
     haltz_cart_header_t h;
     haltz_err_t err = n < HALTZ_CART_HEADER_LEN
                           ? HALTZ_ERR_BAD_LEN
@@ -639,9 +655,12 @@ int main(int argc, char **argv) {
 
     launcher_init(HALTZ_PLUS ? "HZI+ SIMULATOR" : "HALTZ SIMULATOR", s_progs, s_nprogs, k_help,
                   sizeof k_help / sizeof k_help[0]);
-    static const char *const attract[] = {"RACER",  "SNAKE",  "MAZE3D", "SORT",
-                                          "METEOR", "STARS",  "PIANO",  "MANDEL",
-                                          "LIFE",   "BANNER", "CUBE3D", "BUSDEMO"};
+    static const char *const attract[] = {"RACER",  "BLOCKS",   "BUNKER", "SNAKE",
+                                          "VOXEL",  "MAZE3D",   "PLASMA", "SORT",
+                                          "SHADOW", "METEOR",   "FIRE",   "STARS",
+                                          "BRICKS", "PIANO",    "MAZEGEN", "MANDEL",
+                                          "MATRIX", "LIFE",     "CAVE",   "BANNER",
+                                          "FIREWORK", "CUBE3D", "BUSDEMO"};
     launcher_set_attract(attract, sizeof attract / sizeof attract[0],
                          (uint32_t)attract_idle * 1000u, (uint32_t)attract_run * 1000u);
     launcher_tick(sim_ms());

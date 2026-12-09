@@ -31,6 +31,8 @@ typedef struct {
     uint32_t rng;
     uint8_t cart_type;
     uint8_t save[HALTZ_CART_SAVE_LEN];
+    const uint8_t *data; /* attached data (DATA_READ) */
+    uint32_t data_len;
 } host_t;
 
 static uint8_t g_mem[HALTZ_VM_MEM_SIZE];
@@ -144,6 +146,21 @@ static haltz_vm_sys_result_t host_sys(haltz_vm_t *vm, uint8_t num, void *user) {
         r[0] = h->cart_type;
         r[1] = HALTZ_CART_SAVE_LEN;
         return HALTZ_VM_SYS_OK;
+    case HALTZ_SYS_DATA_SIZE:
+        r[0] = (uint16_t)h->data_len;
+        r[1] = (uint16_t)(h->data_len >> 16);
+        return HALTZ_VM_SYS_OK;
+    case HALTZ_SYS_DATA_READ: {
+        uint32_t off = (uint32_t)r[0] | (uint32_t)r[1] << 16;
+        uint16_t addr = r[2], n = r[3];
+        if (off > h->data_len || n > h->data_len - off || !haltz_vm_buf_ok(addr, n)) {
+            r[0] = HALTZ_ERR_BAD_VALUE;
+            return HALTZ_VM_SYS_OK;
+        }
+        memcpy(&vm->mem[addr], h->data + off, n);
+        r[0] = HALTZ_OK;
+        return HALTZ_VM_SYS_OK;
+    }
     case HALTZ_SYS_CLS:
     case HALTZ_SYS_LOCATE:
     case HALTZ_SYS_COLOR: return HALTZ_VM_SYS_OK;
@@ -247,6 +264,10 @@ int main(int argc, char **argv) {
     }
     const uint8_t *body = file + HALTZ_CART_HEADER_LEN;
     host.cart_type = hdr.type;
+    if (haltz_cart_attached(file, file_len, &hdr, &host.data, &host.data_len) != HALTZ_OK) {
+        fprintf(stderr, "hzrun: %s: the data after the program is cut short\n", path);
+        return 1;
+    }
 
     haltz_vm_t vm;
     haltz_vm_init(&vm, g_mem, host_sys, &host);
