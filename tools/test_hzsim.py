@@ -76,7 +76,8 @@ def main():
         tmp = pathlib.Path(tmp)
         images = {}
         for name in ("hello", "echo", "spin", "play", "visitors", "busdemo", "sort", "mandel",
-                     "life", "snake", "piano", "scope", "stars", "banner"):
+                     "life", "snake", "piano", "scope", "stars", "banner", "racer", "maze3d",
+                     "meteor"):
             out = tmp / f"{name}.hzp"
             subprocess.run([sys.executable, str(ROOT / "tools" / "hzasm.py"),
                             str(EXAMPLES / f"{name}.s"), "-o", str(out)], check=True,
@@ -144,7 +145,7 @@ def main():
         code, out = run(sim, ["-f", "120", "-k", "\0341"], "")
         check("SNAKE started" in out, f"right turns the page, 1 is its first program\n{out}")
         code, out = run(sim, ["-f", "120", "-k", "\036\n"], "")
-        check("BANNER started" in out, f"up from the first program: the last one\n{out}")
+        check("METEOR started" in out, f"up from the first program: the last one\n{out}")
 
         print("VISITORS: the save area lives on between runs (-s file, flash on the board)")
         saves = tmp / "saves.bin"
@@ -195,11 +196,11 @@ def main():
         print("Attract mode: the demos take turns, any key brings the list back")
         code, out = run(sim, ["-f", "450", "-a", "1:2"], "")
         turns = re.findall(r"attract mode, (\w+)", out)
-        check(turns[:3] == ["CUBE3D", "SNAKE", "SORT"], f"demos in turn: {turns}\n{out}")
+        check(turns[:3] == ["RACER", "SNAKE", "MAZE3D"], f"demos in turn: {turns}\n{out}")
         shot = tmp / "attract-key.png"
         code, out = run(sim, ["-f", "290", "-a", "2:30", "-k", "\x01\x01\x01x", "-o", str(shot)], "")
-        check("attract mode, CUBE3D" in out and "attract mode ended" in out
-              and "CUBE3D ended" in out, f"a key ends attract mode\n{out}")
+        check("attract mode, RACER" in out and "attract mode ended" in out
+              and "RACER ended" in out, f"a key ends attract mode\n{out}")
         rows = read_png(shot)
         check(text_row_lit(rows, 1) > 50 and text_row_lit(rows, 3) > 50, "the list is back")
         check(out.count("attract mode, ") == 1, f"the key isn't passed on, idle starts again\n{out}")
@@ -263,6 +264,35 @@ def main():
         code, out = run(sim, ["-f", "200", "-o", str(shot), str(images["banner"])], "")
         rows = read_png(shot)
         check(lit(rows, 0, 76, 320, 148) > 6000, "BANNER: the dots of the sign")
+
+        print("The 3D games: each plays itself (DEMO) and draws its 3D scene")
+        def sky_or_space(rows, x, y):
+            return rows[y][3 * x:3 * x + 3]
+        shot = tmp / "racer.png"
+        code, out = run(sim, ["-f", "200", "-o", str(shot), str(images["racer"])], "")
+        check(code == 4, f"RACER still running ({code})\n{out}")
+        rows = read_png(shot)
+        r, g, b = sky_or_space(rows, 160, 40)
+        check(b > 200 and r < 150, f"RACER: blue sky at the top, got {r, g, b}")
+        r, g, b = sky_or_space(rows, 10, 200)
+        check(max(r, g, b) - min(r, g, b) < 8 and r > 30, f"RACER: grey road at the bottom left, got {r, g, b}")
+        check(lit(rows, 130, 140, 190, 165) > 1000, "RACER: the car in the middle")
+        check(text_row_lit(rows, 0) > 50 and text_row_lit(rows, 1) > 50, "RACER: score and DEMO")
+        shot = tmp / "maze3d.png"
+        code, out = run(sim, ["-f", "120", "-o", str(shot), str(images["maze3d"])], "")
+        rows = read_png(shot)
+        greens = sum(1 for y in range(60, 200, 4) for x in range(0, 190, 4)
+                     if rows[y][3 * x + 1] > rows[y][3 * x] + 20)
+        check(greens > 200, f"MAZE3D: hedges in view ({greens} green samples)")
+        check(lit(rows, 200, 16, 320, 136) > 3000, "MAZE3D: the map")
+        code, out = run(sim, ["-f", "150", "-k", "www", "-o", str(shot), str(images["maze3d"])], "")
+        rows = read_png(shot)
+        check(text_row_lit(rows, 1) > 50, "MAZE3D: the help line after a key (the demo ended)")
+        shot = tmp / "meteor.png"
+        code, out = run(sim, ["-f", "200", "-o", str(shot), str(images["meteor"])], "")
+        rows = read_png(shot)
+        check(lit(rows, 0, 40, 320, 240) > 400, "METEOR: the ship, rocks and stars")
+        check(text_row_lit(rows, 0) > 50, "METEOR: the score")
 
         print("Errors: a file that isn't a program image")
         bad = tmp / "bad.hzp"

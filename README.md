@@ -145,8 +145,8 @@ PLAY (stick, keys, sound, LED), `4` CUBE3D (the 3D layer: stick turns and walks,
 `5` VISITORS (counts its runs in the save area; needs a card on HZI, flash on HZI+), `6`
 BUSDEMO (one key, one character, one beep: for following the bus by eye on HZI+), then the
 show programs `7` SORT, `8` MANDEL, `9` LIFE (the bring-up screen starts the first nine; the
-HZI+ launcher lists all fourteen, SNAKE, PIANO, SCOPE, STARS and BANNER on its second page;
-what each one shows: `docs/hziplus-v1.md` section 6).
+HZI+ launcher lists all seventeen, SNAKE, PIANO, SCOPE, STARS, BANNER and the 3D games RACER,
+MAZE3D and METEOR on its second page; what each one shows: `docs/hziplus-v1.md` section 6).
 The program gets the screen and the Bluetooth keyboard. The
 BOOT button or Ctrl+Alt+Backspace halts it and shows the monitor; then `c` continue, `n` step,
 `x` end (keyboard or USB console; `h` halts from the USB console too). After changing an
@@ -336,9 +336,10 @@ runs one instruction), 24 LEDs show the PC and the opcode (three 74HC595s). The 
 frame rate (0.5-60 fps), the I/O knob slows input sampling, tunes and LED patterns. The GPU and I/O
 modules drive 16 LEDs each through 595s (`haltz/leds_plus.h`). The bottom row is a status line
 (module speeds and link traffic), and after 2 minutes without input the demos take turns (attract
-mode). Fourteen built-in programs on two pages of the launcher (left / right turn the page),
-eight of them made for the show: SORT, MANDEL, LIFE, SNAKE, PIANO, SCOPE, STARS, BANNER
-(`docs/hziplus-v1.md` section 6 says which knob to turn for each). Protocol v5: flash all three boards. The plus
+mode). Seventeen built-in programs on two pages of the launcher (left / right turn the page),
+eleven of them made for the show: SORT, MANDEL, LIFE, SNAKE, PIANO, SCOPE, STARS, BANNER and
+the 3D games RACER, MAZE3D, METEOR (`docs/hziplus-v1.md` section 6 says which knob to turn for
+each). The games play themselves until someone takes over, and keep their best score in flash. Protocol v5: flash all three boards. The plus
 builds read knobs that only exist on the HZI+ modules; without a knob wired the ADC pin floats, so
 use the normal builds on a plain HALTZ.
 

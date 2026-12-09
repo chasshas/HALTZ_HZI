@@ -639,8 +639,9 @@ int main(int argc, char **argv) {
 
     launcher_init(HALTZ_PLUS ? "HZI+ SIMULATOR" : "HALTZ SIMULATOR", s_progs, s_nprogs, k_help,
                   sizeof k_help / sizeof k_help[0]);
-    static const char *const attract[] = {"CUBE3D", "SNAKE", "SORT", "STARS", "PIANO",
-                                          "MANDEL", "LIFE", "BANNER", "BUSDEMO"};
+    static const char *const attract[] = {"RACER",  "SNAKE",  "MAZE3D", "SORT",
+                                          "METEOR", "STARS",  "PIANO",  "MANDEL",
+                                          "LIFE",   "BANNER", "CUBE3D", "BUSDEMO"};
     launcher_set_attract(attract, sizeof attract / sizeof attract[0],
                          (uint32_t)attract_idle * 1000u, (uint32_t)attract_run * 1000u);
     launcher_tick(sim_ms());

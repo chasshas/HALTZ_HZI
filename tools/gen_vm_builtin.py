@@ -35,6 +35,9 @@ PROGRAMS = [
     ("tools/vm-examples/scope.s", "The inputs as an oscilloscope"),
     ("tools/vm-examples/stars.s", "Fly through stars, count the frames"),
     ("tools/vm-examples/banner.s", "Big letters running on the tiles"),
+    ("tools/vm-examples/racer.s", "3D road race: dodge, grab coins"),
+    ("tools/vm-examples/maze3d.s", "Find the gem in a 3D hedge maze"),
+    ("tools/vm-examples/meteor.s", "3D space: shoot the rocks"),
 ]
 DESC_MAX = 35
 

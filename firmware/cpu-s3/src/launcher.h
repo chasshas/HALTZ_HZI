@@ -34,7 +34,7 @@ extern "C" {
 
 #define LAUNCHER_MAX_PROGS 30 /* up to 10 a page: keys 1-9 and 0 */
 #define LAUNCHER_MAX_HELP  6  /* help lines at the bottom of the list, above the status row */
-#define LAUNCHER_MAX_ATTRACT 10
+#define LAUNCHER_MAX_ATTRACT 12
 
 typedef struct {
     const char *title;

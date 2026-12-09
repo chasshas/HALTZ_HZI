@@ -1,8 +1,10 @@
 # HZI+ v1: the exhibition build of HALTZ (proposal)
 
-Status: draft, rev 5, 2026-12-09. **All the software is written** (PC tests and hzsim pass, every
+Status: draft, rev 6, 2026-12-09. **All the software is written** (PC tests and hzsim pass, every
 firmware builds); **none of it has run on the boards yet**. What is left: the hardware (build
 order step 6), the HDMI bring-up, and the board checks in section 8.
+Rev 6: three 3D games (RACER, MAZE3D, METEOR: section 6, item 5); attract mode takes turns
+with twelve demos, the 3D games first.
 Rev 5: eight show programs (section 6, item 5), launcher pages, attract mode takes turns
 with nine demos.
 Rev 4: status line, attract mode, BUS DEMO (section 6); module LEDs through 74HC595s and the
@@ -279,8 +281,8 @@ Wiring, chips and the bit table: wiring-plus-v1.md "Module LEDs".
 ## 6. More for the exhibition
 In order of value:
 1. **Runs unattended.** Power on -> launcher. No input for 2 minutes -> attract mode: the demo
-   programs take turns (CUBE3D, SNAKE, SORT, STARS, PIANO, MANDEL, LIFE, BANNER, BUS DEMO;
-   rev 4 had CUBE3D, PLAY, BUS DEMO), any key returns to the launcher. Link recovery is
+   programs take turns (RACER, SNAKE, MAZE3D, SORT, METEOR, STARS, PIANO, MANDEL, LIFE, BANNER,
+   CUBE3D, BUS DEMO; rev 4 had CUBE3D, PLAY, BUS DEMO), any key returns to the launcher. Link recovery is
    already automatic. **Built** (`launcher.c`: `launcher_set_attract()`, `launcher_tick()`,
    `launcher_input()`; each demo 20 s; any key, console character or stick button ends it and
    is used up; hzsim `-a IDLE[:RUN]`, test in test_hzsim.py).
@@ -314,6 +316,15 @@ In order of value:
    | SCOPE | the stick's x and y and the program knob as scrolling traces (BMP_COPY), each key as a line with its HID usage code | I/O: the traces turn into stairs |
    | STARS | 80 stars projected from 3D every frame (lines from where they were, so fast stars streak), a ship sprite, the frames counted each second | GPU: the count drops |
    | BANNER | LED-dot letters, 4 x 4 tiles each (16 dot patterns made by the program), scrolled by the GPU with TILE_SCROLL; type a message and Enter | GPU, bus: little traffic |
+   | RACER | a 3D game: a car on a three-lane road; left / right change lane, cones, crates and oncoming cars to dodge, coins to take, faster as the score grows. The car stays put and the world comes at it: road pieces and trees go back to the far end, obstacles come from a pool of objects | GPU (the 3D layer), keyboard |
+   | MAZE3D | a 3D game: walk through a hedge maze to the gem. Each round a new maze (random depth-first walk) and its wall mesh, built by the program (only faces next to a path: about 300 quads); a map in the corner (M). The demo keeps its right hand on the hedge | CPU (building the maze), GPU |
+   | METEOR | a 3D game: fly a ship, shoot the rocks (Space), three shields; hit rocks become growing explosions; stars on the bitmap layer behind the 3D layer | GPU, keyboard, stick |
+
+   The three games, like SNAKE, play themselves (DEMO) until a key or the stick takes over, keep
+   their best score in the save area (flash; the demo's scores don't count), and take keys
+   held (KEY_HELD) as well as single presses, for keyboards that can't hold keys. Their models
+   are made by `tools/gen_models.py`. How fast the GPU draws them is not known yet: the 3D
+   renderer has not run on the board.
 
    PC tests: `tools/test_hzsim.py` runs each one and checks its screen.
 6. **Visitor-proof**: no flash-writing keys in the plus build; the power button turns off only on a
