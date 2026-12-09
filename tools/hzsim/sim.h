@@ -76,6 +76,8 @@ void sim_panel_set_cpu_knob(uint8_t knob);
 void sim_panel_leds(uint16_t *pc, uint8_t *op); /* what the 24 LEDs show */
 void sim_panel_step(void); /* one STEP press */
 int sim_panel_run(void);   /* the RUN/HALT LED: panel_run_t */
+/* The "waiting for the GPU" LED: the share of time since the last call that the VM waited, 0-255. */
+uint8_t sim_panel_gpu_wait_glow(void);
 
 /* ---- BOOT button (hzsim.c) --------------------------------------------------------------- */
 

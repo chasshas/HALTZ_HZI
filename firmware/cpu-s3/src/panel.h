@@ -36,6 +36,12 @@ void panel_run_led(panel_run_t state);
  * Shifts out only when something changed. Called from the VM task. */
 void panel_show(uint16_t pc, uint8_t op);
 
+/* The "waiting for the GPU" LED (GPIO7, HZI+): true when a task starts waiting for the GPU,
+ * false when it stops. Counted, so several waiters may overlap; lit while any is waiting. Its
+ * glow shows how much of the time the CPU spends waiting (more as the GPU knob goes down).
+ * Any task; cheap (one pin write). */
+void panel_gpu_wait(bool waiting);
+
 #ifdef __cplusplus
 }
 #endif

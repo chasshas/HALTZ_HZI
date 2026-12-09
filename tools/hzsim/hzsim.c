@@ -792,6 +792,12 @@ int main(int argc, char **argv) {
             const uint8_t *rc = run_rgb[sim_panel_run() & 3];
             SDL_SetRenderDrawColor(ren, rc[0], rc[1], rc[2], 255);
             SDL_RenderFillRect(ren, &(SDL_Rect){SCREEN_W - 16, SCREEN_H + 17, 12, 6});
+            /* left of it, the "waiting for the GPU" LED (GPIO7, amber): its glow is the share
+             * of the time the VM waited for the GPU since the last window frame */
+            unsigned glow = sim_panel_gpu_wait_glow();
+            SDL_SetRenderDrawColor(ren, (uint8_t)(30 + glow * 225 / 255),
+                                   (uint8_t)(10 + glow * 130 / 255), 0, 255);
+            SDL_RenderFillRect(ren, &(SDL_Rect){SCREEN_W - 32, SCREEN_H + 17, 12, 6});
             SDL_RenderPresent(ren);
 
             char t[96];

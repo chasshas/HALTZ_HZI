@@ -17,6 +17,7 @@
 #include "gpu_state.h"
 #include "haltz/leds_plus.h"
 #include "haltz/msgs.h"
+#include "panel.h"
 #include "sim.h"
 
 #define PRESENT_WAIT_MS 200 /* about the S3 driver's frame timeout */
@@ -104,12 +105,14 @@ uint16_t gpu_present(void) {
     pthread_mutex_lock(&s_lock);
     /* One PRESENT in flight: wait until the previous one is on the panel. The main thread
      * (the launcher) is the panel itself, so it never waits. */
-    if (!on_main_thread()) {
+    if (!on_main_thread() && s_shown != s_presents) {
+        panel_gpu_wait(true);
         while (s_shown != s_presents) {
             if (!sim_cond_wait_ms(&s_shown_cond, &s_lock, PRESENT_WAIT_MS)) {
                 break;
             }
         }
+        panel_gpu_wait(false);
     }
     memcpy(&s_panel, &s_pic, sizeof s_panel);
     s_panel_backlight = s_backlight;
@@ -123,11 +126,18 @@ uint16_t gpu_present(void) {
 bool gpu_vsync(uint32_t timeout_ms) {
     pthread_mutex_lock(&s_lock);
     bool ok = true;
+    bool lit = !on_main_thread() && s_shown != s_presents;
+    if (lit) {
+        panel_gpu_wait(true);
+    }
     while (s_shown != s_presents) {
         if (!sim_cond_wait_ms(&s_shown_cond, &s_lock, timeout_ms)) {
             ok = s_shown == s_presents;
             break;
         }
+    }
+    if (lit) {
+        panel_gpu_wait(false);
     }
     pthread_mutex_unlock(&s_lock);
     return ok;

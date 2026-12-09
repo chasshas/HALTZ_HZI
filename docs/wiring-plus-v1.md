@@ -1,6 +1,7 @@
 # HZI+ wiring v1 (provisional)
 
-Status: draft, rev 2, 2026-12-09. Goes with hziplus-v1.md.
+Status: draft, rev 3, 2026-12-10. Goes with hziplus-v1.md.
+Rev 3: the CPU module's "waiting for the GPU" LED on S3 GPIO7 (108 LEDs in all).
 Rev 2: module LEDs through 74HC595 chains (CPU 24, GPU 16, I/O 16); the front panel moves
 from 8 pins to a chain on GPIO4-6; more LEDs straight on wires (buzzers, stick button, loose
 keys, power, the chains' own wires). Everything in wiring-v1.md still holds
@@ -94,8 +95,9 @@ The RC522's pins (GPIO4-7, 15) are free in the plus build. They can't be used fo
 | Bus knob wiper | GPIO2 | ADC1 channel 1; knob ends on 3V3 and GND |
 | Front panel chain SER, SRCLK, RCLK | GPIO4, 5, 6 | three 595s: PC (16) and opcode (8), section "Module LEDs" |
 | STEP button | GPIO41 | to GND, internal pull-up |
+| "Waiting for the GPU" LED | GPIO7 | -> 1 k -> LED -> GND (circuit A); lit while the VM is held up by the GPU (the last PRESENT's FRAME, a vsync, BUSY); its glow is the share of time the CPU waits (`panel_gpu_wait()`) |
 | RUN/HALT | on-board RGB LED | no wiring; GPIO48 (DevKitC-1 v1.0) or GPIO38 (v1.1: build with `-DPIN_RGB_LED=38`) |
-| spare | GPIO7, 15, 47, 39, 40, 42 | | |
+| spare | GPIO15, 47, 39, 40, 42 | | |
 Unchanged: power button GPIO16, GPU link, I/O link (wiring-v1.md stages 1, 3, 4).
 
 ## GPU module (Pico 2 W #1, wiring 2)
@@ -145,7 +147,8 @@ Spare: GP28.
 | Keyboard matrix | 16 |
 | 595 chains: CPU 24, GPU 16, I/O 16 | 56 |
 | On wires: buzzers 2, stick button 1, loose keys 6, power 4, chain wires 9 | 22 |
-| **All** | **107** LEDs, 107 resistors (1 k), seven 74HC595s |
+| CPU module: waiting for the GPU (GPIO7) | 1 |
+| **All** | **108** LEDs, 108 resistors (1 k), seven 74HC595s |
 
 ## Open questions
 - (Answered 2026-12-09: the keyboard board is Pico 2 W #2, as in the table above.)

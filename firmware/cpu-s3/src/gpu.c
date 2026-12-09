@@ -281,20 +281,40 @@ static void finish_inflight(bool block) {
 
 static void link_fail(const char *why);
 
+/* HZI+: the CPU module's "waiting for the GPU" LED (panel_gpu_wait). Lit while a caller outside
+ * the driver task (the VM, the launcher) is held up by the GPU: the last PRESENT's FRAME, a
+ * vsync, BUSY. The driver task's own waits are link traffic, not the CPU waiting. True if lit. */
+static bool gpu_wait_led_on(void) {
+    if (xTaskGetCurrentTaskHandle() == s_task) {
+        return false;
+    }
+    panel_gpu_wait(true);
+    return true;
+}
+
+static void gpu_wait_led_off(bool lit) {
+    if (lit) {
+        panel_gpu_wait(false);
+    }
+}
+
 /* BUSY must be low before a transaction starts (never checked during one). */
 static bool wait_not_busy(void) {
     if (!gpio_get_level(PIN_GPU_BUSY)) {
         return true;
     }
     s_busy_waits++;
+    bool lit = gpu_wait_led_on();
     int64_t t0 = now_ms();
     while (gpio_get_level(PIN_GPU_BUSY)) {
         if (now_ms() - t0 > HALTZ_GPU_BUSY_STUCK_MS + slack_ms()) {
+            gpu_wait_led_off(lit);
             link_fail("BUSY high for more than 200 ms");
             return false;
         }
         vTaskDelay(1);
     }
+    gpu_wait_led_off(lit);
     return true;
 }
 
@@ -999,11 +1019,13 @@ uint16_t gpu_present(void) {
     /* Pacing: the next PRESENT only after the previous one's FRAME pulse. If that never comes
      * the driver resets the GPU (state leaves UP) and the replay brings the picture back. */
     int64_t end = now_ms() + HALTZ_GPU_FRAME_TIMEOUT_MS + 200 + slack_ms();
+    bool lit = false;
     for (;;) {
         lock();
         if (s_state != GPU_LINK_UP) {
             uint16_t id = s_present_id;
             unlock();
+            gpu_wait_led_off(lit);
             return id;
         }
         if (!present_in_flight()) {
@@ -1011,10 +1033,15 @@ uint16_t gpu_present(void) {
         }
         unlock();
         if (now_ms() >= end) {
+            gpu_wait_led_off(lit);
             return s_present_id; /* the driver is about to reset the GPU */
+        }
+        if (!lit) {
+            lit = gpu_wait_led_on();
         }
         wait_event(2);
     }
+    gpu_wait_led_off(lit);
     emit_present();
     kick(true);
     uint16_t id = s_present_id;
@@ -1028,18 +1055,27 @@ bool gpu_vsync(uint32_t timeout_ms) {
         return false;
     }
     int64_t end = now_ms() + timeout_ms;
+    bool lit = false, ok;
     for (;;) {
         if (!gpu_is_up()) {
-            return false;
+            ok = false;
+            break;
         }
         if (!present_in_flight()) {
-            return true;
+            ok = true;
+            break;
         }
         if (now_ms() >= end) {
-            return false;
+            ok = false;
+            break;
+        }
+        if (!lit) {
+            lit = gpu_wait_led_on();
         }
         wait_event(2);
     }
+    gpu_wait_led_off(lit);
+    return ok;
 }
 
 /* ---- drawing ----------------------------------------------------------------------------- */

@@ -262,6 +262,11 @@ What a visitor sees:
   board's RGB LED (WS2812 on GPIO48; v1.1 DevKits have it on GPIO38: build with
   `-DPIN_RGB_LED=38`). **Built** (`panel_run_led()` over RMT; hzsim draws it at the end of the
   PC line).
+- "Waiting for the GPU" LED (GPIO7, added 2026-12-10): lit while the VM is held up by the GPU
+  (the last PRESENT's FRAME, a vsync, BUSY), so its glow is the share of time the CPU waits;
+  turning the GPU knob down makes it glow brighter. Waits of the GPU driver task itself (link
+  traffic) don't count. **Built** (`panel_gpu_wait()`, called from `gpu.c`; hzsim draws it amber
+  left of the RUN/HALT LED, as bright as the share of the last window frame).
 - FRAME on the link bar: the plus GPU stretches each FRAME pulse to 8 ms with an alarm (a new
   PRESENT during a pulse ends the old one first, so the S3 still counts every rising edge).
   **Built** (`link.c`).

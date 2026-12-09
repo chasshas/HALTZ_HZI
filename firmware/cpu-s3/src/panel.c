@@ -1,7 +1,8 @@
 /*
  * HALTZ CPU: the HZI+ front panel (panel.h). Knobs on ADC1 (GPIO1, GPIO2), averaged and
  * filtered like the I/O board's knob, reported with a little hysteresis so they don't jitter.
- * The 24 LEDs (PC and opcode) are three 74HC595s on GPIO4-6 (haltz/leds_plus.h).
+ * The 24 LEDs (PC and opcode) are three 74HC595s on GPIO4-6 (haltz/leds_plus.h). The "waiting
+ * for the GPU" LED is on GPIO7.
  */
 #include "panel.h"
 
@@ -37,6 +38,8 @@ static volatile uint32_t s_step_presses;
 static uint32_t s_step_taken;
 static uint8_t s_leds_shown[HALTZ_LEDS_CPU_CHIPS];
 static bool s_started;
+static int s_gpu_waiters; /* panel_gpu_wait(): tasks waiting for the GPU */
+static portMUX_TYPE s_wait_mux = portMUX_INITIALIZER_UNLOCKED;
 
 /* RUN/HALT LED: the DevKit's WS2812 driven by RMT (10 MHz ticks), GRB, MSB first. */
 #define RGB_RES_HZ 10000000
@@ -137,7 +140,8 @@ esp_err_t panel_start(void) {
     if (s_started) {
         return ESP_ERR_INVALID_STATE;
     }
-    uint64_t mask = (1ull << PIN_PANEL_SER) | (1ull << PIN_PANEL_SRCLK) | (1ull << PIN_PANEL_RCLK);
+    uint64_t mask = (1ull << PIN_PANEL_SER) | (1ull << PIN_PANEL_SRCLK) | (1ull << PIN_PANEL_RCLK) |
+                    (1ull << PIN_PANEL_GPU_WAIT);
     gpio_config_t out = {.pin_bit_mask = mask, .mode = GPIO_MODE_OUTPUT};
     esp_err_t err = gpio_config(&out);
     gpio_config_t in = {.pin_bit_mask = 1ull << PIN_PANEL_STEP,
@@ -163,7 +167,10 @@ esp_err_t panel_start(void) {
         printf("panel: not started: %s (knobs read full speed)\n", esp_err_to_name(err));
         return err;
     }
+    portENTER_CRITICAL(&s_wait_mux);
     s_started = true;
+    gpio_set_level(PIN_PANEL_GPU_WAIT, s_gpu_waiters > 0);
+    portEXIT_CRITICAL(&s_wait_mux);
     shift_out((const uint8_t[HALTZ_LEDS_CPU_CHIPS]){0}); /* the 595s power up with any value */
     for (int i = 0; i < 2; i++) { /* start the filters at the knobs' positions */
         s_filt16[i] = read_avg(s_ch[i]) * 16;
@@ -213,6 +220,19 @@ void panel_show(uint16_t pc, uint8_t op) {
     }
 }
 
+void panel_gpu_wait(bool waiting) {
+    /* The count and the pin change together, so two tasks crossing can't leave it wrong. */
+    portENTER_CRITICAL(&s_wait_mux);
+    s_gpu_waiters += waiting ? 1 : -1;
+    if (s_gpu_waiters < 0) {
+        s_gpu_waiters = 0;
+    }
+    if (s_started) {
+        gpio_set_level(PIN_PANEL_GPU_WAIT, s_gpu_waiters > 0);
+    }
+    portEXIT_CRITICAL(&s_wait_mux);
+}
+
 #else /* the original HALTZ build: no panel; the RC522 has these pins */
 
 esp_err_t panel_start(void) {
@@ -238,6 +258,10 @@ void panel_show(uint16_t pc, uint8_t op) {
 
 void panel_run_led(panel_run_t state) {
     (void)state;
+}
+
+void panel_gpu_wait(bool waiting) {
+    (void)waiting;
 }
 
 #endif

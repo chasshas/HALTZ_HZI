@@ -37,6 +37,9 @@
 #define PIN_PANEL_SER   4 /* 595 #0 SER (data) */
 #define PIN_PANEL_SRCLK 5 /* SRCLK of all three (shift clock) */
 #define PIN_PANEL_RCLK  6 /* RCLK of all three (latch) */
+/* "Waiting for the GPU" LED: GPIO7 -> 1 k -> LED -> GND, lit while the VM is held up by the GPU
+ * (the last PRESENT's FRAME, a vsync, BUSY). The RC522's CS in the original build. */
+#define PIN_PANEL_GPU_WAIT 7
 /* RUN/HALT LED: the DevKitC-1's own RGB LED (WS2812). GPIO48 on v1.0 boards, GPIO38 on v1.1:
  * build with -DPIN_RGB_LED=38 for those. */
 #ifndef PIN_RGB_LED
@@ -57,7 +60,8 @@
  *   45, 46     strapping (VDD_SPI voltage, boot mode / ROM log)
  *   38 or 48   on-board RGB LED, depending on DevKitC-1 board revision
  *
- * Spare, free for later: 7, 15, 47, 39, 40, 42 (HZI+: 1, 2 are the knobs, 41 STEP;
+ * Spare, free for later: 7, 15, 47, 39, 40, 42 (HZI+: 1, 2 are the knobs, 41 STEP, 7 the GPU
+ * wait LED;
  * 39-42 are JTAG, free while debugging over USB).
  * UART2 is free.
  */
