@@ -11,7 +11,7 @@
 if(ESP_PLATFORM)
   idf_component_register(SRCS src/packet.c src/crc8.c src/msgs.c src/gpu_msgs.c src/gpu_tables.c src/io_msgs.c
                          src/crc16.c src/cart.c src/vm.c src/speed.c src/leds_plus.c
-                         src/softlink.c src/linkrate.c
+                         src/softlink.c src/linkrate.c src/plustest.c
                          INCLUDE_DIRS include)
 else()
   cmake_minimum_required(VERSION 3.13)
@@ -21,7 +21,7 @@ else()
 
   add_library(haltz_proto STATIC src/packet.c src/crc8.c src/msgs.c src/gpu_msgs.c src/gpu_tables.c src/io_msgs.c
               src/crc16.c src/cart.c src/vm.c src/speed.c src/leds_plus.c
-              src/softlink.c src/linkrate.c)
+              src/softlink.c src/linkrate.c src/plustest.c)
   target_include_directories(haltz_proto PUBLIC include)
   set_target_properties(haltz_proto PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
   target_compile_options(haltz_proto PRIVATE -Wall -Wextra)

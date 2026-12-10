@@ -310,6 +310,9 @@ static bool xip_test(void) {
 #ifdef HALTZ_WIRING_TEST
 void haltz_wiring_test(void); /* wiring_test.c, never returns */
 #endif
+#ifdef HALTZ_PLUS_TEST
+void haltz_plus_test(void); /* plus_test.c (HZI+ all-in-one wiring test), never returns */
+#endif
 void gpu_bringup_run(void); /* gpu_bringup.c, never returns */
 
 /* Own task: app_main's stack (3584 bytes) is too small for the bring-up console. Core 0 with
@@ -335,6 +338,9 @@ void app_main(void) {
     print_system_info();
 #ifdef HALTZ_WIRING_TEST
     haltz_wiring_test();
+#endif
+#ifdef HALTZ_PLUS_TEST
+    haltz_plus_test();
 #endif
 
     /* The GPU handshake runs in the background; drawing before the link is up goes into the

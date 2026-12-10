@@ -15,6 +15,7 @@
 #include "haltz/softlink.h"
 #include "haltz/msgs.h"
 #include "haltz/packet.h"
+#include "haltz/plustest.h"
 #include "haltz/proto.h"
 #include "haltz/speed.h"
 #include "haltz/vm.h"
@@ -1878,6 +1879,98 @@ static void test_link_rate(void) {
     CHECK(!haltz_lr_fallback(&m, 13000) && !m.pending && m.now.mode == HALTZ_LINK_FAST);
 }
 
+/* ---- the HZI+ all-in-one wiring test's conversation (haltz/plustest.h) ---- */
+static void test_plustest(void) {
+    /* SPI blocks */
+    uint8_t blk[HALTZ_PT_BLOCK];
+    const uint8_t args[3] = {1, 2, 3};
+    haltz_pt_block_make(blk, HALTZ_PT_LEDS, args, 3);
+    CHECK(blk[0] == HALTZ_PT_LEDS && blk[1] == 1 && blk[2] == 2 && blk[3] == 3 && blk[4] == 0 &&
+          blk[7] == 0);
+    haltz_pt_block_make(blk, HALTZ_PT_ECHO, (const uint8_t[10]){1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, 10);
+    CHECK(blk[7] == 7); /* only 7 argument bytes fit */
+    uint8_t rep[HALTZ_PT_BLOCK] = {(uint8_t)~HALTZ_PT_ECHO};
+    CHECK(haltz_pt_block_is_reply(rep, HALTZ_PT_ECHO) && !haltz_pt_block_is_reply(rep, HALTZ_PT_INFO));
+    haltz_pt_block_make(blk, HALTZ_PT_NOP, NULL, 0);
+    CHECK(blk[0] == 0 && blk[1] == 0);
+
+    /* frames: round trip for every payload length */
+    haltz_pt_parser_t p;
+    haltz_pt_parser_init(&p, HALTZ_PT_SOF_REQ);
+    uint8_t payload[HALTZ_PT_MAX_PAYLOAD], buf[HALTZ_PT_MAX_PAYLOAD + 4];
+    for (size_t i = 0; i < sizeof(payload); i++) {
+        payload[i] = (uint8_t)(i * 37 + 11);
+    }
+    for (size_t len = 0; len <= HALTZ_PT_MAX_PAYLOAD; len++) {
+        size_t n = haltz_pt_frame_encode(HALTZ_PT_SOF_REQ, HALTZ_PT_ANALOG, payload, len, buf);
+        CHECK(n == len + 4);
+        bool got = false;
+        for (size_t i = 0; i < n; i++) {
+            bool done = haltz_pt_parser_feed(&p, buf[i]);
+            CHECK(done == (i == n - 1));
+            got = done;
+        }
+        CHECK(got && p.cmd == HALTZ_PT_ANALOG && p.len == len && memcmp(p.payload, payload, len) == 0);
+    }
+    CHECK(haltz_pt_frame_encode(HALTZ_PT_SOF_REQ, 1, payload, HALTZ_PT_MAX_PAYLOAD + 1, buf) == 0);
+
+    /* garbage before a frame, a bad checksum, a bad length, replies' SOF is not a request */
+    haltz_pt_parser_init(&p, HALTZ_PT_SOF_REQ);
+    size_t n = haltz_pt_frame_encode(HALTZ_PT_SOF_REQ, HALTZ_PT_INFO, NULL, 0, buf);
+    bool got = false;
+    const uint8_t junk[] = {0x00, 0xFF, 0x5A, 0x13, 0xA5, 0x01, 0xFF}; /* ends in SOF, cmd, a too long LEN */
+    for (size_t i = 0; i < sizeof(junk); i++) {
+        got |= haltz_pt_parser_feed(&p, junk[i]);
+    }
+    CHECK(!got && p.bad == 1);
+    for (size_t i = 0; i < n; i++) {
+        got = haltz_pt_parser_feed(&p, buf[i]);
+    }
+    CHECK(got && p.cmd == HALTZ_PT_INFO && p.len == 0);
+    buf[n - 1] ^= 0x01; /* flip a checksum bit */
+    got = false;
+    for (size_t i = 0; i < n; i++) {
+        got |= haltz_pt_parser_feed(&p, buf[i]);
+    }
+    CHECK(!got && p.bad == 2);
+    n = haltz_pt_frame_encode(HALTZ_PT_SOF_REP, HALTZ_PT_INFO, NULL, 0, buf);
+    for (size_t i = 0; i < n; i++) {
+        got |= haltz_pt_parser_feed(&p, buf[i]);
+    }
+    CHECK(!got); /* a reply is not a request */
+    uint8_t zeros[8] = {0};
+    for (size_t i = 0; i < sizeof(zeros); i++) {
+        got |= haltz_pt_parser_feed(&p, zeros[i]);
+    }
+    CHECK(!got);
+
+    /* the walking light */
+    uint8_t chips[3];
+    for (unsigned s = 0; s < 24; s++) {
+        haltz_pt_walk(chips, 3, s);
+        CHECK(chips[s / 8] == (1u << (s % 8)) && chips[(s / 8 + 1) % 3] == 0 &&
+              chips[(s / 8 + 2) % 3] == 0);
+    }
+    haltz_pt_walk(chips, 3, 24);
+    CHECK(chips[0] == 0 && chips[1] == 0 && chips[2] == 0);
+
+    /* a knob must be seen at both ends */
+    haltz_pt_span_t sp;
+    haltz_pt_span_init(&sp);
+    CHECK(!haltz_pt_span_full(&sp, HALTZ_PT_KNOB_LO, HALTZ_PT_KNOB_HI));
+    haltz_pt_span_add(&sp, 2000);
+    haltz_pt_span_add(&sp, 100);
+    CHECK(!haltz_pt_span_full(&sp, HALTZ_PT_KNOB_LO, HALTZ_PT_KNOB_HI) && sp.min == 100 && sp.max == 2000);
+    haltz_pt_span_add(&sp, 4090);
+    CHECK(haltz_pt_span_full(&sp, HALTZ_PT_KNOB_LO, HALTZ_PT_KNOB_HI) && sp.n == 3);
+
+    /* resting verdicts */
+    CHECK(haltz_pt_analog_verdict(2048, 10) == HALTZ_PT_AN_OK);
+    CHECK(haltz_pt_analog_verdict(2048, 500) == HALTZ_PT_AN_NOISY);
+    CHECK(haltz_pt_analog_verdict(5, 3) == HALTZ_PT_AN_ZERO);
+    CHECK(haltz_pt_analog_verdict(4095, 3) == HALTZ_PT_AN_FULL);
+}
+
 int main(void) {
     struct {
         const char *name;
@@ -1925,6 +2018,7 @@ int main(void) {
         {"VM system calls", test_vm_syscalls},
         {"VM disassembler", test_vm_disasm},
         {"cartridge header and block map", test_cart},
+        {"HZI+ all-in-one wiring test: blocks, frames, helpers", test_plustest},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         int before = g_fails;

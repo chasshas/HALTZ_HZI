@@ -122,6 +122,29 @@ pico_enable_stdio_uart(haltz_gpu_wiring 1)
 pico_enable_stdio_usb(haltz_gpu_wiring 0)
 pico_add_extra_outputs(haltz_gpu_wiring)
 
+# HZI+ all-in-one wiring test, GPU side (src/plus_test.c, docs/wiring-plus-test-ko.md): the test
+# agent for the S3's env cpu_plustest. Flash build/haltz_gpu_plustest.uf2. Uses the real TFT
+# driver and, with the HDMI-ready wiring at 252 MHz, the real HDMI scanout.
+set(HALTZ_PLUSTEST_SRCS src/plus_test.c src/tft.c)
+if(HALTZ_GPU_HDMI)
+    list(APPEND HALTZ_PLUSTEST_SRCS src/hdmi.c src/clock_setup.c)
+endif()
+add_executable(haltz_gpu_plustest ${HALTZ_PLUSTEST_SRCS})
+target_compile_options(haltz_gpu_plustest PRIVATE -Wall -Wextra)
+target_compile_definitions(haltz_gpu_plustest PRIVATE
+    ${HALTZ_GPU_CLOCK_DEFS}
+    HALTZ_GPU_WIRING=${HALTZ_GPU_WIRING}
+    HALTZ_PLUSTEST_HDMI=${HALTZ_GPU_HDMI_DEF}
+    PICO_STDIO_USB_STDOUT_TIMEOUT_US=2000) # a stalled terminal must not stall the link
+target_link_libraries(haltz_gpu_plustest
+    pico_stdlib pico_multicore
+    hardware_spi hardware_dma hardware_irq hardware_sync hardware_pwm hardware_vreg hardware_adc
+    haltz_proto)
+target_include_directories(haltz_gpu_plustest PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/haltz_generated")
+pico_enable_stdio_uart(haltz_gpu_plustest 1)
+pico_enable_stdio_usb(haltz_gpu_plustest 1)
+pico_add_extra_outputs(haltz_gpu_plustest)
+
 # HDMI test firmware (src/hdmi_test.c, docs/gpu-hdmi-3d-v1.md section 9 step 2): test pictures
 # on the HDMI cable through the real scanout (src/hdmi.c). Flash build/haltz_gpu_hdmi_test.uf2.
 # Needs the HDMI-ready wiring and the 252 MHz clock.

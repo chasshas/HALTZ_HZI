@@ -1,6 +1,7 @@
 # HZI+ wiring v1 (provisional)
 
-Status: draft, rev 4, 2026-12-10. Goes with hziplus-v1.md.
+Status: draft, rev 5, 2026-12-10. Goes with hziplus-v1.md.
+Rev 5: the all-in-one wiring test (section "Wiring test", wiring-plus-test-ko.md).
 Rev 4: the keyboard module (Pico 2 W #2) is gone: HZI+ uses an ordinary Bluetooth keyboard,
 paired with the I/O board. Its link bar, matrix and loose-key LEDs are gone; ESP32 GPIO13, 4 and
 27 are free again; the I/O strip's keyboard LEDs now show the Bluetooth keyboard.
@@ -125,6 +126,13 @@ keys HZI+ uses: hziplus-v1.md section 4. Pico 2 W #2 is free again (debug probe,
 | On wires: buzzers 2, stick button 1, power 3, chain wires 9 | 15 |
 | CPU module: waiting for the GPU (GPIO7) | 1 |
 | **All** | **82** LEDs, 82 resistors (1 k), seven 74HC595s |
+
+## Wiring test
+`wiring-plus-test-ko.md`: one program set that checks everything in this document with a wire,
+an LED, a knob or a button, and prints one report on the S3 console. The S3 (env `cpu_plustest`)
+conducts a test agent on the Pico (`haltz_gpu_plustest.uf2`) and on the ESP32 (env
+`esp32dev_plustest`). It replaces the original three wiring tests for HZI+ (the S3's one drives
+GPIO4-7 as RC522 pins). Includes the 10 MHz SPI echo that rule 5 asks for.
 
 ## Open questions
 - (Answered 2026-12-09: the keyboard board is Pico 2 W #2. Superseded 2026-12-10: no keyboard

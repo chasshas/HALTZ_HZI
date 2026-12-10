@@ -2,7 +2,7 @@
 # HZI+ never starts them and the linker drops them.
 # gpu_state.c is the GPU firmware's portable picture state (no Pico SDK calls): the S3 uses it
 # for its shadow copy of the GPU picture (docs/gpu-protocol-v1.md sections 2 and 6).
-idf_component_register(SRCS "main.c" "wiring_test.c"
+idf_component_register(SRCS "main.c" "wiring_test.c" "plus_test.c"
                             "gpu.c" "gpu_cmds.c" "gpu_replay.c" "gpu_bringup.c"
                             "console.c" "con_term.c" "demo_scene.c"
                             "io.c" "io_cmds.c" "io_keys.c" "io_bringup.c"

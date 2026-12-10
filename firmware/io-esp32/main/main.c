@@ -28,6 +28,10 @@ void haltz_io_selftest(void);
 // HALTZ wiring test (haltz_wiring_test.c, env esp32dev_wiring). Never returns.
 void haltz_io_wiring_test(void);
 #endif
+#ifdef HALTZ_PLUS_TEST
+// HZI+ all-in-one wiring test, I/O side (haltz_plus_test.c, env esp32dev_plustest). Never returns.
+void haltz_io_plus_test(void);
+#endif
 
 #if CONFIG_AUTOSTART_ARDUINO
 #error "HALTZ uses its own Bluepad32 platform: keep CONFIG_AUTOSTART_ARDUINO=n"
@@ -37,6 +41,9 @@ int app_main(void) {
     haltz_io_selftest();
 #ifdef HALTZ_WIRING_TEST
     haltz_io_wiring_test();  // Bluetooth is not started in the wiring test
+#endif
+#ifdef HALTZ_PLUS_TEST
+    haltz_io_plus_test();  // Bluetooth is not started in the HZI+ test either
 #endif
 
     // Buzzers, LED, stick, knob and the UART link to the S3: before Bluetooth, so the S3

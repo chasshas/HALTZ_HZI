@@ -4,6 +4,7 @@ set(srcs
         "main.c"
         "haltz_selftest.cpp"
         "haltz_wiring_test.c"
+        "haltz_plus_test.c"
         "haltz_platform.c"
         "io_link.c"
         "io_input.c"
