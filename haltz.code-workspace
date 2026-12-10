@@ -3,7 +3,6 @@
     { "name": "cpu-s3", "path": "firmware/cpu-s3" },
     { "name": "io-esp32", "path": "firmware/io-esp32" },
     { "name": "gpu-pico", "path": "firmware/gpu-pico" },
-    { "name": "kbd-pico", "path": "firmware/kbd-pico" },
     { "name": "shared", "path": "shared" },
     { "name": "tools", "path": "tools" },
     { "name": "docs", "path": "docs" }

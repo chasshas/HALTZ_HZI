@@ -1,7 +1,7 @@
 /*
  * HALTZ: the bus knob (HZI+, docs/hziplus-v1.md section 5 "Bus knob"): one knob on the CPU
  * module sets the bit rate of every link, so a visitor can slow the wires down until the link
- * bar LEDs show single bits. Platform-free: the S3, the I/O board and the keyboard use the
+ * bar LEDs show single bits. Platform-free: the S3 and the I/O board use the
  * same numbers and the same switching rules; PC tests check them.
  *
  * Knob ranges (read in steps of 8, so a noisy knob doesn't send a stream of LINK_RATEs):
@@ -39,7 +39,7 @@ extern "C" {
 #define HALTZ_BUS_VISIBLE_MIN   2u       /* bit/s */
 #define HALTZ_BUS_VISIBLE_MAX   50u
 #define HALTZ_BUS_FALLBACK_MIN_MS 3000u
-/* The longest frame a UART link (I/O, keyboard) carries while slowed, for the fallback time:
+/* The longest frame the UART link (I/O) carries while slowed, for the fallback time:
  * IO_STATUS and the rest stay below it (a longer one just waits for the wire). */
 #define HALTZ_LINK_LONGEST_UART 32u
 /* While slowed, the master re-sends the current LINK_RATE (the peer ACKs, nothing switches)
@@ -51,7 +51,7 @@ typedef struct {
     uint8_t mode;       /* HALTZ_LINK_* */
     uint8_t step;       /* the knob / 8: equal steps give equal rates */
     uint32_t spi_hz;    /* GPU link: SPI clock (VISIBLE: bit/s, bit-banged) */
-    uint32_t uart_baud; /* I/O and keyboard links (VISIBLE: bit/s, software UART) */
+    uint32_t uart_baud; /* I/O link (VISIBLE: bit/s, software UART) */
 } haltz_bus_rate_t;
 
 haltz_bus_rate_t haltz_bus_rate(uint8_t knob);

@@ -26,10 +26,7 @@
 #define PIN_KNOB 36 /* ADC1_CH0 (SENSOR_VP), input only */
 /* HZI+: the I/O speed knob (docs/wiring-plus-v1.md). Read only in the plus build. */
 #define PIN_SPEED_KNOB 39 /* ADC1_CH3 (SENSOR_VN), input only */
-/* HZI+: the keyboard link to Pico 2 W #2 (UART1), plus build only */
-#define PIN_KBD_UART_RX 13 /* from the keyboard's TX (its GP0) */
-#define PIN_KBD_UART_TX 4  /* to the keyboard's RX (its GP1) */
-#define PIN_KBD_RESET   27 /* open-drain, to the keyboard Pico's RUN */
+/* GPIO13, 4 and 27 were the HZI+ matrix keyboard's link (removed 2026-12-10): free again */
 /* HZI+: the module LEDs, two 74HC595s in a chain (io_leds.h, haltz/leds_plus.h) */
 #define PIN_LEDS_SER   14 /* 595 #0 SER (data) */
 #define PIN_LEDS_SRCLK 22 /* SRCLK of both (shift clock) */

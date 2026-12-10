@@ -35,7 +35,6 @@
 #include "io_input.h"
 #include "io_leds.h"
 #include "io_speed.h"
-#include "kb_link.h"
 
 #if __has_include("haltz_git_hash.h")
 #include "haltz_git_hash.h"
@@ -67,7 +66,6 @@ static int64_t s_last_good_rx_ms = -1;
 
 /* Keyboard state per Bluetooth slot, and the merged state that IO_KEYS carries. */
 static haltz_io_keys_t s_slot_keys[HALTZ_IO_MAX_DEVICES];
-static haltz_io_keys_t s_kb_keys; /* HZI+: the matrix keyboard (kb_link.c) */
 static haltz_io_keys_t s_keys;
 static uint8_t s_dev_kind[HALTZ_IO_MAX_DEVICES];
 static uint8_t s_dev_battery[HALTZ_IO_MAX_DEVICES];
@@ -189,9 +187,6 @@ static void build_status(haltz_io_status_t *st) {
             st->flags |= HALTZ_IO_STATUS_KEYBOARD;
         }
     }
-    if (kb_link_up()) {
-        st->flags |= HALTZ_IO_STATUS_KEYBOARD; /* the HZI+ matrix keyboard */
-    }
     if (haltz_bt_scanning()) {
         st->flags |= HALTZ_IO_STATUS_SCANNING;
     }
@@ -252,12 +247,11 @@ static bool keys_equal(const haltz_io_keys_t *a, const haltz_io_keys_t *b) {
            memcmp(a->usages, b->usages, a->count) == 0;
 }
 
-/* All slots (and the HZI+ matrix keyboard first) ORed together, at most HALTZ_IO_KEYS_MAX
- * keys, in the order they come. */
+/* All slots ORed together, at most HALTZ_IO_KEYS_MAX keys, in the order they come. */
 static void merge_keys(haltz_io_keys_t *out) {
     memset(out, 0, sizeof(*out));
-    for (int s = -1; s < HALTZ_IO_MAX_DEVICES; s++) {
-        const haltz_io_keys_t *src = s < 0 ? &s_kb_keys : &s_slot_keys[s];
+    for (int s = 0; s < HALTZ_IO_MAX_DEVICES; s++) {
+        const haltz_io_keys_t *src = &s_slot_keys[s];
         out->modifiers |= src->modifiers;
         for (int i = 0; i < src->count && out->count < HALTZ_IO_KEYS_MAX; i++) {
             uint8_t u = src->usages[i];
@@ -303,23 +297,6 @@ static void update_keys(void) {
     }
 }
 
-/* HZI+: a new state from the matrix keyboard. */
-static void drain_kb(void) {
-    haltz_io_keys_t k;
-    if (!kb_link_take_keys(&k)) {
-        return;
-    }
-    haltz_io_keys_t clean = {.modifiers = k.modifiers};
-    for (int i = 0; i < k.count && clean.count < HALTZ_IO_KEYS_MAX; i++) {
-        if (k.usages[i] >= HALTZ_IO_USAGE_FIRST && k.usages[i] <= HALTZ_IO_USAGE_LAST) {
-            clean.usages[clean.count++] = k.usages[i];
-        }
-    }
-    s_kb_keys = clean;
-    haltz_leds_hold_hit(&s_led_hold, HALTZ_LEDS_IO_KB_KEYS, (uint32_t)now_ms(), HALTZ_LEDS_HOLD_MS);
-    update_keys();
-}
-
 static void drain_bluetooth(void) {
     bt_event_t ev;
     bool keys_touched = false;
@@ -330,6 +307,9 @@ static void drain_bluetooth(void) {
         switch (ev.type) {
         case BT_EV_KEYS:
             slot_report(ev.slot, ev.modifiers, ev.keys);
+            /* HZI+: the I/O module's "keys came" LED (io_leds.h) */
+            haltz_leds_hold_hit(&s_led_hold, HALTZ_LEDS_IO_KB_KEYS, (uint32_t)now_ms(),
+                                HALTZ_LEDS_HOLD_MS);
             /* Each report is sent on its own, so a quick tap (down, up) shows as two
              * IO_KEYS even when both reports came in the same drain. */
             update_keys();
@@ -370,7 +350,7 @@ static const char *mode_name(uint8_t m) {
     return m == HALTZ_LINK_FAST ? "FAST" : m == HALTZ_LINK_SLOW ? "SLOW" : "VISIBLE";
 }
 
-/* LINK_RATE from the S3: ACK at the old rate, then switch; the keyboard link follows. The same
+/* LINK_RATE from the S3: ACK at the old rate, then switch. The same
  * rate again is the S3's keepalive: only the ACK. */
 static void handle_link_rate(const haltz_frame_t *f) {
     haltz_link_rate_t r;
@@ -394,7 +374,6 @@ static void handle_link_rate(const haltz_frame_t *f) {
     }
     haltz_lr_peer_set(&s_lr, &r, (uint32_t)now_ms());
     printf("io: link rate %s, %" PRIu32 " bit/s\n", mode_name(r.mode), r.bits_per_s);
-    kb_link_set_rate(&r);
 }
 
 /* The time between periodic messages (IO_STATUS, SPEED, the input refresh): 250 ms at FAST,
@@ -502,17 +481,14 @@ static void leds_poll(int64_t now) {
     uint8_t out = (fx & HALTZ_IO_STATUS_VOICE_A) ? HALTZ_LEDS_IO_VOICE_A : 0;
     out |= (fx & HALTZ_IO_STATUS_VOICE_B) ? HALTZ_LEDS_IO_VOICE_B : 0;
     out |= s_s3_hellos > 0 ? HALTZ_LEDS_IO_CPU : 0; /* the S3 resets this board when it re-links */
-    kb_link_stats_t kb;
-    kb_link_get_stats(&kb);
-    if (kb.up) {
-        out |= HALTZ_LEDS_IO_KBD;
-        if (kb.have_status) {
-            uint8_t f = kb.status.flags;
-            out |= (f & HALTZ_KBD_STATUS_STICKY_SHIFT) ? HALTZ_LEDS_IO_SHIFT : 0;
-            out |= (f & HALTZ_KBD_STATUS_STICKY_CTRL) ? HALTZ_LEDS_IO_CTRL : 0;
-            out |= (f & HALTZ_KBD_STATUS_STICKY_FN) ? HALTZ_LEDS_IO_FN : 0;
+    for (int i = 0; i < HALTZ_IO_MAX_DEVICES; i++) {
+        if ((s_devices & (1u << i)) && s_dev_kind[i] == HALTZ_IO_DEV_KEYBOARD) {
+            out |= HALTZ_LEDS_IO_KBD; /* a Bluetooth keyboard is connected */
         }
     }
+    out |= (s_keys.modifiers & HALTZ_IO_MOD_SHIFT) ? HALTZ_LEDS_IO_SHIFT : 0;
+    out |= (s_keys.modifiers & HALTZ_IO_MOD_CTRL) ? HALTZ_LEDS_IO_CTRL : 0;
+    out |= (s_keys.modifiers & HALTZ_IO_MOD_ALT) ? HALTZ_LEDS_IO_ALT : 0;
     out |= held & HALTZ_LEDS_IO_KB_KEYS;
     chips[HALTZ_LEDS_IO_OUT] = out;
     io_leds_show(chips);
@@ -560,7 +536,6 @@ static void link_task(void *arg) {
             flushed = true;
         }
         drain_bluetooth();
-        drain_kb();
         leds_poll(now);
         if (now >= next_speed) {
             next_speed = now + SPEED_KNOB_EVERY_MS;
@@ -569,7 +544,6 @@ static void link_task(void *arg) {
         if (s_lr.now.mode != HALTZ_LINK_FAST && haltz_lr_fallback(&s_lr, (uint32_t)now)) {
             /* slowed and nothing from the S3: back to FAST; the S3 does the same */
             haltz_esp_uart_apply(&s_uart, &s_lr.now);
-            kb_link_set_rate(&s_lr.now);
             printf("io: nothing at the slowed bus rate, back to FAST\n");
         }
         /* Slowed: stick and knob changes wait for an idle wire (keys never wait). */
@@ -636,8 +610,7 @@ esp_err_t io_start(void) {
     haltz_esp_uart_init(&s_uart, UART_NUM, PIN_CPU_UART_TX, PIN_CPU_UART_RX, HALTZ_IO_BAUD);
     haltz_lr_init(&s_lr, HALTZ_IO_BAUD, HALTZ_LINK_LONGEST_UART, false, (uint32_t)now_ms());
     haltz_decoder_init(&s_dec);
-    kb_link_start(); /* HZI+ only; the original build does nothing here */
-    io_leds_init();  /* HZI+ only too */
+    io_leds_init(); /* HZI+ only; the original build does nothing here */
 
     if (xTaskCreatePinnedToCore(link_task, "io_link", TASK_STACK, NULL, TASK_PRIO, NULL,
                                 TASK_CORE) != pdPASS) {

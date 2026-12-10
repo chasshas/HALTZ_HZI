@@ -5,16 +5,17 @@
  *     -z N      window scale (1-6, default 3); the window can also be resized
  *     -m        no sound
  *     -H        headless: no window, no sound (for scripts and tests)
- *     -k TEXT   type TEXT on the keyboard ("\n" in TEXT is Enter, \033 is Esc, \016 the HZI+
- *               MENU key, \017 its HALT key, \034 \035 \036 \037 the arrows right, left, up,
- *               down), from 0.5 s
+ *     -k TEXT   type TEXT on the keyboard ("\n" in TEXT is Enter, \033 is Esc, \016 the Menu
+ *               key (HID Application), \017 Pause (HALT), \034 \035 \036 \037 the arrows right,
+ *               left, up, down), from 0.5 s
  *     -f N      quit after N frames (60 per second)
  *     -o FILE   save the screen as PNG when quitting
  *     -s FILE   keep the programs' save areas in FILE (SAVE_READ / SAVE_WRITE)
  *     -c N      CPU knob at start (0-255; 0-7 paused, 248-255 full speed, the default)
  *     -b N      bus knob at start (0-255; 240-255 FAST, the default; 120-239 SLOW; 0-119 VISIBLE)
  *     -a I[:R]  attract mode after I seconds without input, each demo for R seconds (default
- *               20); off without -a. \001 in -k TEXT waits a second (input in attract mode).
+ *               20); off without -a. \001 in -k TEXT waits a second (input in attract mode);
+ *               \002 holds the next key for 1.2 s (Esc held = MENU).
  *
  * It runs the CPU firmware's own VM task (vm_task.c), system calls (vm_sys.c), console
  * (con_term.c), keyboard decoding (io_keys.c) and drawing / sound calls (gpu_cmds.c,
@@ -76,6 +77,7 @@
 #define STICK_RANGE 80 /* screen pixels from the centre for a full stick */
 #define KEY_START_FRAMES 30
 #define KEY_FRAMES       3 /* -k: frames per press and per release */
+#define KEY_HOLD_FRAMES  72 /* -k: \002, the next key held 1.2 s */
 #define MAX_PROGRAMS     LAUNCHER_MAX_PROGS
 
 volatile bool sim_boot_pressed;
@@ -172,8 +174,8 @@ static void keys_set(const haltz_io_keys_t *next) {
     s_keys = *next;
 }
 
-/* The bus knob: a keyboard state reaches the S3 after the keyboard link (KB_KEYS) and then
- * the I/O link (IO_KEYS). In order, each when it has arrived. */
+/* The bus knob: a keyboard state reaches the S3 after the I/O link (IO_KEYS); the Bluetooth
+ * radio before it isn't slowed. In order, each when it has arrived. */
 #define KEY_QUEUE 64
 static struct {
     haltz_io_keys_t k;
@@ -192,8 +194,7 @@ static void keys_send(const haltz_io_keys_t *next) {
     uint8_t p[HALTZ_MSG_IO_KEYS_LEN];
     size_t n = 0;
     haltz_io_keys_pack(next, p, sizeof p, &n);
-    uint32_t t = sim_bus_send(SIM_BUS_KBD, HALTZ_MSG_KB_KEYS, p, n, 0);
-    t = sim_bus_send(SIM_BUS_IO_S3, HALTZ_MSG_IO_KEYS, p, n, t);
+    uint32_t t = sim_bus_send(SIM_BUS_IO_S3, HALTZ_MSG_IO_KEYS, p, n, 0);
     s_kq[s_kq_head % KEY_QUEUE].k = *next;
     s_kq[s_kq_head % KEY_QUEUE].due = t;
     s_kq_head++;
@@ -257,9 +258,9 @@ static bool usage_for(char c, uint8_t *usage, bool *shift) {
     } else if (c == ' ') {
         *usage = HALTZ_KEY_SPACE;
     } else if (c == 0x0E) {
-        *usage = HALTZ_KEY_MENU; /* HZI+ MENU key */
+        *usage = HALTZ_KEY_MENU; /* the Menu key: back to the launcher */
     } else if (c == 0x0F) {
-        *usage = HALTZ_KEY_PAUSE; /* HZI+ HALT key */
+        *usage = HALTZ_KEY_PAUSE; /* Pause: HALT */
     } else if (c >= 0x1C && c <= 0x1F) { /* \034 right, \035 left, \036 up, \037 down */
         static const uint8_t arrows[] = {HALTZ_KEY_RIGHT, HALTZ_KEY_LEFT, HALTZ_KEY_UP,
                                          HALTZ_KEY_DOWN};
@@ -279,11 +280,12 @@ static bool usage_for(char c, uint8_t *usage, bool *shift) {
     return true;
 }
 
-/* -k: one step per frame; a character is pressed for KEY_FRAMES, then released. */
+/* -k: one step per frame; a character is pressed for KEY_FRAMES (after \002: KEY_HOLD_FRAMES),
+ * then released. */
 static void typed_keys_tick(const char *text, unsigned frame) {
     static size_t pos;
     static unsigned next_frame = KEY_START_FRAMES;
-    static bool down;
+    static bool down, hold;
     if (text == NULL || frame < next_frame) {
         return;
     }
@@ -300,6 +302,11 @@ static void typed_keys_tick(const char *text, unsigned frame) {
             next_frame = frame + 60;
             return;
         }
+        if (text[pos] == 0x02) { /* hold the next key */
+            pos++;
+            hold = true;
+            continue;
+        }
         uint8_t usage;
         bool shift;
         if (!usage_for(text[pos++], &usage, &shift)) {
@@ -309,7 +316,8 @@ static void typed_keys_tick(const char *text, unsigned frame) {
         k.usages[0] = usage;
         keys_send(&k);
         down = true;
-        next_frame = frame + KEY_FRAMES;
+        next_frame = frame + (hold ? KEY_HOLD_FRAMES : KEY_FRAMES);
+        hold = false;
         return;
     }
 }
@@ -385,15 +393,15 @@ static void bar_draw(int16_t sx, int16_t sy, uint8_t sbtn, uint8_t knob) {
                                                                             : br.uart_baud),
                  br.uart_baud >= 1000 ? "k" : "b/s");
     }
-    /* the wires' bits: GPU MOSI, S3->I/O, I/O->S3, keyboard (* = high, as the LEDs) */
+    /* the wires' bits: GPU MOSI, S3->I/O, I/O->S3 (* = high, as the LEDs) */
     uint32_t t = sim_ms();
     char w[SIM_BUS_WIRES + 1];
     for (int i = 0; i < SIM_BUS_WIRES; i++) {
         w[i] = sim_bus_level(i, t) ? '*' : '.';
     }
     w[SIM_BUS_WIRES] = '\0';
-    snprintf(line2, sizeof line2, "CPU %3u %-7s BUS %3u %-6s G%c O%c I%c K%c", s_cpu_knob, rate,
-             sim_bus_knob(), bus, w[0], w[1], w[2], w[3]);
+    snprintf(line2, sizeof line2, "CPU %3u %-7s BUS %3u %-6s G%c O%c I%c", s_cpu_knob, rate,
+             sim_bus_knob(), bus, w[0], w[1], w[2]);
     /* Third and fourth: the module LEDs (haltz/leds_plus.h). PC and opcode are numbers, bit 15
      * / 7 on the left; the GPU and I/O flags are in strip order, the first LED (QA) on the left. */
     uint16_t pc;

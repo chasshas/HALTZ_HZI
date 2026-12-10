@@ -5,7 +5,6 @@ build-host/
 build-gpu-test/
 build-cpu-test/
 build-io-test/
-build-kbd-test/
 build-sim/
 managed_components/
 dependencies.lock

@@ -7,8 +7,9 @@
  * program with that number on the page shown. More programs than fit on one screen: the list
  * has pages (up to 10 programs each, fewer when the help lines need the rows); left / right and
  * PgUp / PgDn turn the page, and up / down go on to the next page at the ends. After a program ends its last picture stays with a line at the
- * bottom until a key brings the list back. MENU (HID Application, the HZI+ keyboard's MENU key)
- * at any time: the program ends and the list comes back at once.
+ * bottom until a key brings the list back. MENU (HID Application, the Menu key next to the right
+ * Ctrl) or Esc held for LAUNCHER_ESC_HOLD_MS, at any time: the program ends and the list comes
+ * back (a short Esc goes to the program as before).
  *
  * HZI+ (docs/hziplus-v1.md section 6):
  *   - The bottom row of the list is the status line (launcher_status(), from status_line.c);
@@ -35,6 +36,7 @@ extern "C" {
 #define LAUNCHER_MAX_PROGS 40 /* up to 10 a page: keys 1-9 and 0 */
 #define LAUNCHER_MAX_HELP  6  /* help lines at the bottom of the list, above the status row */
 #define LAUNCHER_MAX_ATTRACT 24
+#define LAUNCHER_ESC_HOLD_MS 1000 /* Esc held this long = MENU (launcher_tick() times it) */
 
 typedef struct {
     const char *title;
@@ -66,7 +68,9 @@ void launcher_key(const io_key_event_t *ev);
 
 /* The MENU key: ends a running or halted program and shows the list right away; on the
  * "ended" screen shows the list. True if ev is MENU (down or up): the caller passes it on to
- * nobody else. Call it first for every key, program running or not. */
+ * nobody else. Esc is noted (held LAUNCHER_ESC_HOLD_MS it does the same, timed by
+ * launcher_tick()) and false is returned: the caller passes it on as usual. Call it first for
+ * every key, program running or not. */
 bool launcher_menu_key(const io_key_event_t *ev);
 
 /* A character from a console (USB on the board, the terminal in hzsim): digits start

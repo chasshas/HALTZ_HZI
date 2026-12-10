@@ -1,5 +1,5 @@
 ; BUSDEMO: one key, one character, one beep (docs/hziplus-v1.md section 5, "BUS DEMO").
-; Every key press sends only tiny messages: the key comes in (keyboard link, I/O link), one
+; Every key press sends only tiny messages: the key comes in (Bluetooth, I/O link), one
 ; character goes out (GPU link: TEXT_PUT and PRESENT) and one short tone (I/O link). With the
 ; bus knob at VISIBLE speed a visitor can follow a single key through the whole computer.
 ; Nobody typing for 3 seconds: it types "HZI+ HALTZ " by itself, one character every second.

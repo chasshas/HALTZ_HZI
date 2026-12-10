@@ -1,7 +1,10 @@
 # HZI+ wiring v1 (provisional)
 
-Status: draft, rev 3, 2026-12-10. Goes with hziplus-v1.md.
-Rev 3: the CPU module's "waiting for the GPU" LED on S3 GPIO7 (108 LEDs in all).
+Status: draft, rev 4, 2026-12-10. Goes with hziplus-v1.md.
+Rev 4: the keyboard module (Pico 2 W #2) is gone: HZI+ uses an ordinary Bluetooth keyboard,
+paired with the I/O board. Its link bar, matrix and loose-key LEDs are gone; ESP32 GPIO13, 4 and
+27 are free again; the I/O strip's keyboard LEDs now show the Bluetooth keyboard.
+Rev 3: the CPU module's "waiting for the GPU" LED on S3 GPIO7.
 Rev 2: module LEDs through 74HC595 chains (CPU 24, GPU 16, I/O 16); the front panel moves
 from 8 pins to a chain on GPIO4-6; more LEDs straight on wires (buzzers, stick button, loose
 keys, power, the chains' own wires). Everything in wiring-v1.md still holds
@@ -25,13 +28,13 @@ Pico pins are given as GPx (physical pin number).
 | B, "lit = active" | 3V3 -> 1 k -> LED anode; LED cathode -> signal | the wire is LOW | active-low control wires: CS, reset lines, key matrix |
 Signage rule for visitors: **data LEDs: lit = 1. Control LEDs: lit = active.**
 
-Reset lines are open-drain with a pull-up (S3 -> Pico RUN, S3 -> ESP32 EN, ESP32 -> keyboard Pico
-RUN). They must use circuit B. Circuit A there would pull the line down through the LED and can
+Reset lines are open-drain with a pull-up (S3 -> Pico RUN, S3 -> ESP32 EN). They must use
+circuit B. Circuit A there would pull the line down through the LED and can
 hold the board in reset.
 
 ## Module LEDs: 74HC595 chains
 Rule of thumb: **a signal on a wire gets its LED on the wire; a value inside a chip goes out
-through a 595.** The PC, the GPU's receive ring or a sticky Shift are on no wire, so each
+through a 595.** The PC, the GPU's receive ring or a held Shift key are on no wire, so each
 module shifts them out to a chain of 74HC595s on three pins. The bit meanings are in one place,
 `shared/haltz_proto/include/haltz/leds_plus.h` (firmware, hzsim and the labels use it).
 - Chain: the board's SER pin -> 595 #0 SER (pin 14); #0 QH' (pin 9) -> #1 SER, and so on.
@@ -47,8 +50,8 @@ module shifts them out to a chain of 74HC595s on three pins. The bit meanings ar
 |---|---|---|---|---|---|
 | CPU | S3 GPIO4, 5, 6 | 3 | PC bits 0-7 | PC bits 8-15 | opcode at PC |
 | GPU | Pico #1 GP2, GP3, GP27 | 2 | receive ring fill (bar of 8) | activity: text, tile, sprite, bitmap, 3D, PRESENT, BUSY, held by the knob | |
-| I/O | ESP32 GPIO14, 22, 23 | 2 | stick up, down, left, right, stick button, key held, knob turning, Bluetooth | voice A, voice B, CPU link, keyboard link, KB_KEYS, sticky Shift, Ctrl, Fn | |
-Short events (a command, a PRESENT, KB_KEYS) stay lit 80 ms so the eye sees them.
+| I/O | ESP32 GPIO14, 22, 23 | 2 | stick up, down, left, right, stick button, key held, knob turning, Bluetooth | voice A, voice B, CPU link, Bluetooth keyboard connected, keys came (a keyboard report over the radio), Shift held, Ctrl held, Alt held | |
+Short events (a command, a PRESENT, a keyboard report) stay lit 80 ms so the eye sees them.
 GP27 on Pico #1 was the optional HDMI hot-plug input: HZI+ uses it for the chain instead.
 
 ## More LEDs straight on wires
@@ -56,7 +59,6 @@ GP27 on Pico #1 was the optional HDMI hot-plug input: HZI+ uses it for the chain
 |---|---|---|
 | Buzzer A (ESP32 GPIO25), buzzer B (GPIO26) | A | the PWM makes it glow while the voice sounds |
 | Stick button (ESP32 GPIO32) | B | active low, pull-up |
-| Loose keys (keyboard GP18-22, GP27) | B | lit while pressed |
 | 3V3 of every module | 3V3 -> 1 k -> LED -> GND | power on |
 | The 595 chain wires (SER, SRCLK, RCLK) of every module | A | |
 Not on: analog wires, HDMI, TFT (rule 4 above).
@@ -80,12 +82,8 @@ Not on: analog wires, HDMI, TFT (rule 4 above).
 | ESP32 TX2 (GPIO17) -> S3 RX (GPIO18) | A | |
 | EN (S3 GPIO8) | B | |
 
-### Keyboard link (keyboard Pico <-> ESP32), 3 LEDs
-| Wire | Circuit |
-|---|---|
-| keyboard TX -> ESP32 RX1 | A |
-| ESP32 TX1 -> keyboard RX | A |
-| keyboard RUN | B |
+The keyboard has no wire: it is a Bluetooth keyboard, paired with the I/O board. The I/O strip's
+"Bluetooth", "keyboard" and "keys came" LEDs stand for the radio link.
 
 ## CPU module (ESP32-S3)
 The RC522's pins (GPIO4-7, 15) are free in the plus build. They can't be used for both.
@@ -111,44 +109,23 @@ Unchanged: power button GPIO16, GPU link, I/O link (wiring-v1.md stages 1, 3, 4)
 | Part | ESP32 pin | Note |
 |---|---|---|
 | I/O knob wiper | GPIO39 (VN) | ADC1 channel 3, input only; ends on 3V3 and GND; read by env `esp32dev_plus` |
-| keyboard link RX1 | GPIO13 | from keyboard TX |
-| keyboard link TX1 | GPIO4 | to keyboard RX |
-| keyboard reset | GPIO27 | open-drain, to keyboard Pico RUN |
 | LED chain SER, SRCLK, RCLK | GPIO14, 22, 23 | two 595s; GPIO14 wiggles at boot, the latch keeps the LEDs still |
-Spare after this: GPIO33. The original knob (GPIO36) stays.
+Spare after this: GPIO33, and GPIO13, 4, 27 (the keyboard link's until rev 3). The original knob
+(GPIO36) stays.
 
-## Keyboard module (Pico 2 W #2)
-| Part | Pico #2 pins |
-|---|---|
-| UART0 TX -> ESP32 GPIO13 | GP0, pin 1 |
-| UART0 RX <- ESP32 GPIO4 | GP1, pin 2 |
-| Columns C0..C11 | GP2..GP13 (pins 4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 17) |
-| Rows R0..R3 | GP14..GP17 (pins 19, 20, 21, 22) |
-| Shift, Ctrl, Fn, Space, MENU | GP18, GP19, GP20, GP21, GP22 (pins 24, 25, 26, 27, 29) |
-| HALT | GP27, pin 32 |
-| Scan knob wiper | GP26, pin 31 (ADC0); ends on 3V3(OUT) pin 36 and AGND pin 33 |
-| RUN <- ESP32 GPIO27 | RUN, pin 30 |
-| GND -> ESP32 GND | pin 3 |
-Spare: GP28.
-- Pads: C0-C3 = membrane pad, C4-C7 = tact pad 1, C8-C11 = tact pad 2. Row pin n of every pad goes
-  to Rn (join them on the base plate).
-- Each pad's 8-pin connector: on most pads pins 1-4 are the rows and 5-8 the columns, but check
-  with a multimeter (press one key, find the two pins that close) before wiring.
-- Loose keys: one leg to the GPIO, the other to GND; internal pull-ups; a circuit B LED on each.
-  Their sticky state (tapped, waiting for the next key) is inside the Pico: it goes to the I/O
-  board in KB_STATUS and lights the I/O module's Shift / Ctrl / Fn LEDs.
-- Matrix LEDs (16, circuit B): on every column (lit = the column being scanned) and every row (lit =
-  a key on that row is pressed in the column being scanned).
+## Keyboard
+Any Bluetooth keyboard (Classic or BLE) that Bluepad32 takes; nothing to wire. Pairing and the
+keys HZI+ uses: hziplus-v1.md section 4. Pico 2 W #2 is free again (debug probe, or a spare).
 
 ## LED count
 | Group | LEDs |
 |---|---|
-| Link bars: GPU 7, I/O 3, keyboard 3 | 13 |
-| Keyboard matrix | 16 |
+| Link bars: GPU 7, I/O 3 | 10 |
 | 595 chains: CPU 24, GPU 16, I/O 16 | 56 |
-| On wires: buzzers 2, stick button 1, loose keys 6, power 4, chain wires 9 | 22 |
+| On wires: buzzers 2, stick button 1, power 3, chain wires 9 | 15 |
 | CPU module: waiting for the GPU (GPIO7) | 1 |
-| **All** | **108** LEDs, 108 resistors (1 k), seven 74HC595s |
+| **All** | **82** LEDs, 82 resistors (1 k), seven 74HC595s |
 
 ## Open questions
-- (Answered 2026-12-09: the keyboard board is Pico 2 W #2, as in the table above.)
+- (Answered 2026-12-09: the keyboard board is Pico 2 W #2. Superseded 2026-12-10: no keyboard
+  board, a Bluetooth keyboard.)

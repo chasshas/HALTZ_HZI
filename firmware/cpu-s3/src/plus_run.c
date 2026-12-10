@@ -45,8 +45,8 @@ static uint32_t now_ms(void) {
 
 static const char *const k_help[] = {
     "Up / Down and Enter, or a number",
-    "HALT key or BOOT: stop, look inside",
-    "MENU key: back to this list",
+    "Pause or BOOT: stop, look inside",
+    "Hold Esc (or Menu): back to this list",
     "Monitor: C continue, N step, X exit",
 };
 

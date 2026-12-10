@@ -107,7 +107,7 @@ haltz_err_t haltz_speed_pack(const haltz_speed_t *msg, uint8_t *buf, size_t cap)
 haltz_err_t haltz_speed_unpack(haltz_speed_t *msg, const uint8_t *buf, size_t len);
 
 /* ---- LINK_RATE (0x04): the bus knob (HZI+, docs/hziplus-v1.md section 5) ------------------ */
-/* The link's master (S3 on the GPU and I/O links, the I/O board on the keyboard link) -> peer.
+/* The link's master (the S3 on the GPU and I/O links) -> peer.
  * Payload: mode u8 | bits_per_s u32 LE. The peer ACKs at the old rate, then both switch.
  * On the GPU link the GPU only notes it (the SPI slave follows any clock). Every link comes up
  * at FAST; a link at another rate that hears no good frame for haltz_link_fallback_ms() goes

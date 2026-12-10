@@ -9,7 +9,6 @@ set(srcs
         "io_input.c"
         "io_fx.c"
         "io_speed.c"
-        "kb_link.c"
         "io_leds.c"
         "io_console.c"
         "tunes.c"

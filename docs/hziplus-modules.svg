@@ -1,9 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 820" width="1200" height="820" font-family="Helvetica, Arial, sans-serif">
-  <!-- HZI+ signage: the four modules and the wires between them (docs/hziplus-v1.md,
-       docs/wiring-plus-v1.md). Print on A3 landscape. Colours match the link bar LEDs. -->
+  <!-- HZI+ signage: the three modules, the Bluetooth keyboard and the links between them
+       (docs/hziplus-v1.md, docs/wiring-plus-v1.md). Print on A3 landscape. Colours match the
+       link bar LEDs; the keyboard's radio link is dashed grey (it has no wire and no LEDs). -->
   <rect width="1200" height="820" fill="#ffffff"/>
   <text x="600" y="58" text-anchor="middle" font-size="40" font-weight="bold" fill="#1d1d1f">HZI+  -  a computer you can watch</text>
-  <text x="600" y="92" text-anchor="middle" font-size="19" fill="#4a4a4f">Four small boards, each one a part of the computer. Turn a knob to slow a part down and watch its lights.</text>
+  <text x="600" y="92" text-anchor="middle" font-size="19" fill="#4a4a4f">Three small boards, each one a part of the computer. Turn a knob to slow a part down and watch its lights.</text>
 
   <!-- links (drawn first, under the boxes) -->
   <!-- CPU - GPU: yellow -->
@@ -23,12 +24,12 @@
   <text x="318" y="514" font-size="14" fill="#174f22">keys and stick come up,</text>
   <text x="318" y="532" font-size="14" fill="#174f22">sounds and colours go down</text>
 
-  <!-- I/O - Keyboard: orange -->
-  <line x1="460" y1="680" x2="740" y2="680" stroke="#ef7d00" stroke-width="14" stroke-linecap="round"/>
-  <rect x="510" y="630" width="180" height="34" rx="6" fill="#ffeedd" stroke="#ef7d00" stroke-width="2"/>
-  <text x="600" y="653" text-anchor="middle" font-size="16" font-weight="bold" fill="#6b3700">keyboard link (UART)</text>
-  <text x="600" y="708" text-anchor="middle" font-size="14" fill="#6b3700">TX  RX  RUN</text>
-  <text x="600" y="728" text-anchor="middle" font-size="14" fill="#6b3700">one key = one small message</text>
+  <!-- I/O - Keyboard: Bluetooth radio, dashed grey (no wire) -->
+  <line x1="460" y1="680" x2="740" y2="680" stroke="#7a7a80" stroke-width="6" stroke-dasharray="14 12" stroke-linecap="round"/>
+  <rect x="520" y="630" width="160" height="34" rx="6" fill="#f0f0f2" stroke="#7a7a80" stroke-width="2"/>
+  <text x="600" y="653" text-anchor="middle" font-size="16" font-weight="bold" fill="#3a3a3f">Bluetooth (radio)</text>
+  <text x="600" y="708" text-anchor="middle" font-size="14" fill="#3a3a3f">no wire: the keys fly</text>
+  <text x="600" y="728" text-anchor="middle" font-size="14" fill="#3a3a3f">to the I/O board by radio</text>
 
   <!-- CPU module -->
   <rect x="140" y="190" width="320" height="200" rx="14" fill="#f2f4f8" stroke="#1d1d1f" stroke-width="3"/>
@@ -57,23 +58,23 @@
   <text x="160" y="660" font-size="15" fill="#1d1d1f">stick, knob, two buzzers, colour light</text>
   <text x="160" y="682" font-size="15" fill="#1d1d1f">knob I/O: how often it looks at the stick</text>
   <text x="160" y="704" font-size="15" fill="#1d1d1f">8 lights: stick, button, key, knob, Bluetooth</text>
-  <text x="160" y="726" font-size="15" fill="#1d1d1f">8 lights: voices, links, Shift Ctrl Fn</text>
+  <text x="160" y="726" font-size="15" fill="#1d1d1f">8 lights: voices, link, keyboard, Shift Ctrl Alt</text>
 
-  <!-- Keyboard module -->
-  <rect x="740" y="560" width="320" height="200" rx="14" fill="#f2f4f8" stroke="#1d1d1f" stroke-width="3"/>
+  <!-- Keyboard: an ordinary Bluetooth keyboard (dashed: not a module) -->
+  <rect x="740" y="560" width="320" height="200" rx="14" fill="#ffffff" stroke="#1d1d1f" stroke-width="3" stroke-dasharray="12 8"/>
   <text x="900" y="600" text-anchor="middle" font-size="28" font-weight="bold" fill="#1d1d1f">KEYBOARD</text>
-  <text x="900" y="625" text-anchor="middle" font-size="15" fill="#4a4a4f">Pico 2 W  -  reads the keys</text>
-  <text x="760" y="660" font-size="15" fill="#1d1d1f">3 key pads: 4 rows x 12 columns</text>
-  <text x="760" y="682" font-size="15" fill="#1d1d1f">knob SCAN: columns per second</text>
-  <text x="760" y="704" font-size="15" fill="#1d1d1f">16 lights: the column being read,</text>
-  <text x="760" y="726" font-size="15" fill="#1d1d1f">  and the row where a key is down</text>
+  <text x="900" y="625" text-anchor="middle" font-size="15" fill="#4a4a4f">a Bluetooth keyboard  -  type here</text>
+  <text x="760" y="660" font-size="15" fill="#1d1d1f">arrows and Enter: choose a program</text>
+  <text x="760" y="682" font-size="15" fill="#1d1d1f">Pause: HALT, look inside</text>
+  <text x="760" y="704" font-size="15" fill="#1d1d1f">  (or Ctrl + Alt + Backspace)</text>
+  <text x="760" y="726" font-size="15" fill="#1d1d1f">hold Esc: back to the menu</text>
 
   <!-- legend -->
   <rect x="60" y="110" width="1080" height="56" rx="8" fill="#fafafa" stroke="#c8c8cc" stroke-width="1.5"/>
   <circle cx="95" cy="138" r="9" fill="#e0b000"/>
   <text x="115" y="144" font-size="16" fill="#1d1d1f">Data lights: lit = 1, dark = 0.</text>
   <circle cx="400" cy="138" r="9" fill="#d22"/>
-  <text x="420" y="144" font-size="16" fill="#1d1d1f">Control lights (CS, RESET, RUN, EN): lit = active.</text>
+  <text x="420" y="144" font-size="16" fill="#1d1d1f">Control lights (CS, RESET, EN): lit = active.</text>
   <text x="1120" y="144" text-anchor="end" font-size="16" fill="#4a4a4f">BUS knob down: see every bit.</text>
 
   <text x="600" y="800" text-anchor="middle" font-size="13" fill="#8a8a8f">HALTZ HZI+  -  the same frame on every wire: SYNC, TYPE, LENGTH, data, CRC</text>

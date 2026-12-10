@@ -37,6 +37,9 @@ static size_t s_per_page; /* programs on a page */
 static launcher_screen_t s_screen = LAUNCHER_LIST;
 static const char *s_running = "";
 static bool s_menu_back; /* MENU ended the program: the list, not the "ended" line */
+/* Esc held for LAUNCHER_ESC_HOLD_MS works as MENU (keyboards without a Menu key) */
+static bool s_esc_down, s_esc_timed, s_esc_done;
+static uint32_t s_esc_since;
 
 #define ROW_STATUS (HALTZ_GPU_TEXT_ROWS - 1)
 static char s_status[HALTZ_GPU_TEXT_COLS + 1];
@@ -270,18 +273,32 @@ void launcher_char(int ch) {
     }
 }
 
-bool launcher_menu_key(const io_key_event_t *ev) {
-    if (ev == NULL || ev->usage != HALTZ_KEY_MENU) {
-        return false;
-    }
-    if (!ev->down) {
-        return true;
-    }
+static void menu(void) {
     if (vm_active()) {
         s_menu_back = true;
         vm_end(); /* the VM task ends it; launcher_poll() sees it and shows the list */
     } else if (s_screen != LAUNCHER_LIST) {
         launcher_show();
+    }
+}
+
+bool launcher_menu_key(const io_key_event_t *ev) {
+    if (ev == NULL) {
+        return false;
+    }
+    if (ev->usage == HALTZ_KEY_ESCAPE) {
+        /* Esc still goes to the program (most use it to quit); held long, it is MENU too:
+         * launcher_tick() times it. */
+        s_esc_down = ev->down;
+        s_esc_timed = false;
+        s_esc_done = false;
+        return false;
+    }
+    if (ev->usage != HALTZ_KEY_MENU) {
+        return false;
+    }
+    if (ev->down) {
+        menu();
     }
     return true;
 }
@@ -357,6 +374,16 @@ void launcher_tick(uint32_t now_ms) {
     if (!s_have_time) {
         s_have_time = true;
         s_last_input = now_ms;
+    }
+    if (s_esc_down && !s_esc_done) {
+        if (!s_esc_timed) {
+            s_esc_timed = true; /* from the first tick after the press */
+            s_esc_since = now_ms;
+        } else if (now_ms - s_esc_since >= LAUNCHER_ESC_HOLD_MS) {
+            s_esc_done = true; /* once per press */
+            s_last_input = now_ms;
+            menu();
+        }
     }
     if (s_idle_ms == 0) {
         return;

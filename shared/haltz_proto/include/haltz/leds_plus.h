@@ -51,15 +51,17 @@ extern "C" {
 #define HALTZ_LEDS_IO_KEY    0x20u /* a key is held (any keyboard) */
 #define HALTZ_LEDS_IO_KNOB   0x40u /* the knob is turning (held) */
 #define HALTZ_LEDS_IO_BT     0x80u /* a Bluetooth device is connected */
-#define HALTZ_LEDS_IO_OUT   1 /* chip 1: sound, links, the keyboard's sticky keys */
+#define HALTZ_LEDS_IO_OUT   1 /* chip 1: sound, the CPU link, the Bluetooth keyboard */
 #define HALTZ_LEDS_IO_VOICE_A 0x01u /* voice A sounding */
 #define HALTZ_LEDS_IO_VOICE_B 0x02u /* voice B sounding */
 #define HALTZ_LEDS_IO_CPU     0x04u /* the CPU link is up (the S3's HELLO came) */
-#define HALTZ_LEDS_IO_KBD     0x08u /* the keyboard link is up */
-#define HALTZ_LEDS_IO_KB_KEYS 0x10u /* KB_KEYS came (held) */
-#define HALTZ_LEDS_IO_SHIFT   0x20u /* sticky Shift waits for the next key */
-#define HALTZ_LEDS_IO_CTRL    0x40u /* sticky Ctrl */
-#define HALTZ_LEDS_IO_FN      0x80u /* sticky Fn */
+/* Bits 3-7 were the HZI+ matrix keyboard's (link, KB_KEYS, sticky keys) until 2026-12-10; now
+ * the Bluetooth keyboard's, on the same LEDs. */
+#define HALTZ_LEDS_IO_KBD     0x08u /* a Bluetooth keyboard is connected */
+#define HALTZ_LEDS_IO_KB_KEYS 0x10u /* a keyboard report came over Bluetooth (held) */
+#define HALTZ_LEDS_IO_SHIFT   0x20u /* Shift is held (left or right) */
+#define HALTZ_LEDS_IO_CTRL    0x40u /* Ctrl is held */
+#define HALTZ_LEDS_IO_ALT     0x80u /* Alt is held */
 
 #define HALTZ_LEDS_MAX_CHIPS 3
 #define HALTZ_LEDS_HOLD_MS   80u /* a short event stays lit this long, so the eye sees it */

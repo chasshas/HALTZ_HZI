@@ -640,7 +640,7 @@ void vm_key_event(const io_key_event_t *key) {
         return;
     }
     if (s_state == VM_RUNNING) {
-        /* Ctrl+Alt+Backspace, or Pause: the HZI+ keyboard's HALT key */
+        /* Ctrl+Alt+Backspace, or Pause (Pause/Break): HALT, on any Bluetooth keyboard */
         if ((key->usage == HALTZ_KEY_BACKSPACE && (key->modifiers & HALTZ_IO_MOD_CTRL) &&
              (key->modifiers & HALTZ_IO_MOD_ALT)) ||
             key->usage == HALTZ_KEY_PAUSE) {
